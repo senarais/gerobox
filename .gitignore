@@ -10,6 +10,12 @@ android/local.properties
 .gradle/
 build/
 
+# Foundry / Smart Contracts
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
+
 # Secrets & OS
 .env
 .env.local
