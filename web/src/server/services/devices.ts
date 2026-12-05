@@ -1,0 +1,263 @@
+import 'server-only';
+import { z } from 'zod';
+import { syncIfStale } from '../aggregator/indexer';
+import { requireWallet } from '../auth/guards';
+import type { Tables } from '../database.types';
+import { big, db, must, num } from '../db';
+import { env, tuning } from '../env';
+import { ApiError, iso, parse, readJson, zAddress, zHour, zMicroUsdc } from '../http';
+import { usedSlotsByHour } from '../scheduler/slots';
+import { availableSummary, hoursView, localDate } from '../scheduler/time';
+import { hostDevice, isClaimable, publicDevice } from './dto';
+
+const zCategory = z.enum(['COFFEESHOP', 'WARKOP', 'BARBERSHOP', 'KLINIK', 'OTHER']);
+const zTimezone = z.string().refine((tz) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}, 'timezone IANA tidak valid');
+const zPrimeHours = z.array(zHour).max(24).transform((a) => [...new Set(a)].sort((x, y) => x - y));
+const zClose = z.coerce.number().int().min(1).max(24);
+const zMaxSlots = z.coerce.number().int().min(1).max(12);
+
+/** Validasi profil venue setelah digabung (PRD Backend §3.3 B4). */
+function assertVenueProfile(d: { open_hour: number; close_hour: number; regular_price: bigint; prime_price: bigint; max_slots_per_hour: number }) {
+  if (!(d.open_hour < d.close_hour)) throw new ApiError(400, 'INVALID_HOURS', 'openHour harus lebih kecil dari closeHour.');
+  if (d.regular_price <= 0n) throw new ApiError(400, 'INVALID_PRICE', 'regularPrice harus > 0.');
+  if (d.prime_price < d.regular_price) throw new ApiError(400, 'INVALID_PRICE', 'primePrice harus >= regularPrice.');
+  if (d.max_slots_per_hour < 1 || d.max_slots_per_hour > 12) throw new ApiError(400, 'INVALID_SLOTS', 'maxSlotsPerHour harus 1..12.');
+}
+
+/** GET /devices — katalog layar publik untuk pengiklan. */
+export async function listDevices(url: URL) {
+  const q = parse(
+    z.object({
+      category: zCategory.optional(),
+      location: z.string().max(100).optional(),
+      search: z.string().max(100).optional(),
+      openAt: zHour.optional(),
+      tier: z.enum(['REGULAR', 'PRIME']).optional(),
+      status: z.enum(['UNPAIRED', 'ACTIVE', 'PAUSED', 'SUSPENDED', 'ALL']).default('ACTIVE'),
+    }),
+    Object.fromEntries(url.searchParams),
+  );
+  // Escape wildcard ILIKE & pemisah filter PostgREST dari input pengguna.
+  const like = (s: string) => `%${s.replace(/[%_\\,()*]/g, (m) => `\\${m}`)}%`;
+  let query = db().from('devices').select('*').order('created_at', { ascending: false }).limit(200);
+  if (q.status !== 'ALL') query = query.eq('status', q.status);
+  if (q.category) query = query.eq('category', q.category);
+  if (q.location) query = query.ilike('location_label', like(q.location));
+  if (q.search) query = query.or(`name.ilike.${like(q.search)},location_label.ilike.${like(q.search)}`);
+  if (q.openAt !== undefined) query = query.lte('open_hour', q.openAt).gt('close_hour', q.openAt);
+  const devices = must(await query);
+
+  const out = [];
+  for (const d of devices) {
+    const summary = availableSummary(d, await usedSlotsByHour(d.address));
+    if (q.tier === 'PRIME' && summary.primeAvailable === 0) continue;
+    if (q.tier === 'REGULAR' && summary.regularAvailable === 0) continue;
+    out.push({ ...publicDevice(d), availableSlotsSummary: summary });
+  }
+  return { devices: out };
+}
+
+/** GET /devices/:address/slots — ketersediaan 24 jam (dayparting). */
+export async function deviceSlots(rawAddress: string, url: URL) {
+  const address = parse(zAddress, rawAddress);
+  const { date } = parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }), Object.fromEntries(url.searchParams));
+  const d = must(await db().from('devices').select('*').eq('address', address).maybeSingle());
+  if (!d) throw new ApiError(404, 'DEVICE_NOT_FOUND', 'Device tidak ditemukan.');
+  // Kuota berlaku harian; untuk tanggal mendatang kampanye yang sudah berakhir sebelum tanggal itu tidak dihitung.
+  const today = localDate(Date.now(), d.timezone);
+  const at = date && date > today ? new Date(`${date}T00:00:00Z`) : new Date();
+  return {
+    deviceAddress: d.address,
+    date: date ?? today,
+    timezone: d.timezone,
+    openHour: d.open_hour,
+    closeHour: d.close_hour,
+    maxSlotsPerHour: d.max_slots_per_hour,
+    hours: hoursView(d, await usedSlotsByHour(address, at)),
+  };
+}
+
+/** POST /devices/:address/pairing-init — Host memulai pairing 2-langkah. */
+export async function pairingInit(req: Request, rawAddress: string) {
+  const caller = await requireWallet(req);
+  const address = parse(zAddress, rawAddress);
+  const b = parse(
+    z.object({
+      hostAddress: zAddress,
+      pairingCode: z.string().regex(/^[A-Za-z0-9]{4,12}$/).transform((s) => s.toUpperCase()),
+      name: z.string().trim().min(1).max(120),
+      category: zCategory,
+      locationLabel: z.string().trim().max(200).default(''),
+      openHour: zHour,
+      closeHour: zClose,
+      primeHours: zPrimeHours,
+      regularPrice: zMicroUsdc,
+      primePrice: zMicroUsdc,
+      timezone: zTimezone.default('Asia/Jakarta'),
+      maxSlotsPerHour: zMaxSlots.default(12),
+    }),
+    await readJson(req),
+  );
+  if (b.hostAddress !== caller.wallet) throw new ApiError(403, 'HOST_MISMATCH', 'hostAddress harus sama dengan wallet yang login.');
+  assertVenueProfile({
+    open_hour: b.openHour,
+    close_hour: b.closeHour,
+    regular_price: b.regularPrice,
+    prime_price: b.primePrice,
+    max_slots_per_hour: b.maxSlotsPerHour,
+  });
+  const existing = must(await db().from('devices').select('registered_onchain').eq('address', address).maybeSingle());
+  if (existing?.registered_onchain) throw new ApiError(409, 'ALREADY_REGISTERED', 'Device sudah terdaftar on-chain.');
+
+  must(
+    await db()
+      .from('devices')
+      .upsert(
+        {
+          address,
+          pending_host_address: b.hostAddress,
+          pairing_code: b.pairingCode,
+          pairing_signature: null,
+          pairing_initiated_at: new Date().toISOString(),
+          name: b.name,
+          category: b.category,
+          location_label: b.locationLabel,
+          open_hour: b.openHour,
+          close_hour: b.closeHour,
+          prime_hours: b.primeHours,
+          regular_price: num(b.regularPrice),
+          prime_price: num(b.primePrice),
+          timezone: b.timezone,
+          max_slots_per_hour: b.maxSlotsPerHour,
+        },
+        { onConflict: 'address' },
+      ),
+  );
+  return { status: 'WAITING_DEVICE_SIGNATURE', deviceAddress: address, registryAddress: env().DEVICE_REGISTRY_ADDRESS };
+}
+
+/** PATCH /devices/:address — Host pemilik atau Admin. */
+export async function patchDevice(req: Request, rawAddress: string) {
+  const caller = await requireWallet(req);
+  const address = parse(zAddress, rawAddress);
+  const b = parse(
+    z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        category: zCategory,
+        locationLabel: z.string().trim().max(200),
+        openHour: zHour,
+        closeHour: zClose,
+        primeHours: zPrimeHours,
+        regularPrice: zMicroUsdc,
+        primePrice: zMicroUsdc,
+        maxSlotsPerHour: zMaxSlots,
+        timezone: zTimezone,
+        status: z.enum(['ACTIVE', 'PAUSED']),
+      })
+      .partial()
+      .strict(),
+    await readJson(req),
+  );
+  const d = must(await db().from('devices').select('*').eq('address', address).maybeSingle());
+  if (!d) throw new ApiError(404, 'DEVICE_NOT_FOUND', 'Device tidak ditemukan.');
+  if (!caller.isAdmin && d.host_address !== caller.wallet) throw new ApiError(403, 'NOT_DEVICE_HOST', 'Hanya host pemilik device atau admin.');
+  if (b.status === 'ACTIVE' && !d.registered_onchain) throw new ApiError(409, 'NOT_REGISTERED', 'Device belum terdaftar on-chain.');
+
+  const patch: Partial<Tables<'devices'>> = {
+    ...(b.name !== undefined && { name: b.name }),
+    ...(b.category !== undefined && { category: b.category }),
+    ...(b.locationLabel !== undefined && { location_label: b.locationLabel }),
+    ...(b.openHour !== undefined && { open_hour: b.openHour }),
+    ...(b.closeHour !== undefined && { close_hour: b.closeHour }),
+    ...(b.primeHours !== undefined && { prime_hours: b.primeHours }),
+    ...(b.regularPrice !== undefined && { regular_price: num(b.regularPrice) }),
+    ...(b.primePrice !== undefined && { prime_price: num(b.primePrice) }),
+    ...(b.maxSlotsPerHour !== undefined && { max_slots_per_hour: b.maxSlotsPerHour }),
+    ...(b.timezone !== undefined && { timezone: b.timezone }),
+    ...(b.status !== undefined && { status: b.status }),
+  };
+  const merged = { ...d, ...patch };
+  assertVenueProfile({ ...merged, regular_price: big(merged.regular_price), prime_price: big(merged.prime_price) });
+  return hostDevice(must(await db().from('devices').update(patch).eq('address', address).select('*').single()));
+}
+
+/** GET /hosts/:address/devices — daftar box + ringkasan saldo payout host. */
+export async function hostDevices(rawAddress: string) {
+  const address = parse(zAddress, rawAddress);
+  await syncIfStale();
+  const [devices, settlements] = await Promise.all([
+    db().from('devices').select('*').or(`host_address.eq.${address},pending_host_address.eq.${address}`).order('created_at', { ascending: false }).then(must),
+    db().from('settlements').select('*, devices(name)').eq('host_address', address).order('created_at', { ascending: false }).then(must),
+  ]);
+  const now = Date.now();
+  let pending = 0n;
+  let claimable = 0n;
+  let total = 0n;
+  for (const s of settlements) {
+    if (s.slashed) continue;
+    total += big(s.host_amount);
+    if (s.claimed) continue;
+    if (isClaimable(s, now)) claimable += big(s.host_amount);
+    else pending += big(s.host_amount);
+  }
+  return {
+    devices: devices.map(hostDevice),
+    summary: { pendingBalanceUsdc: pending.toString(), claimableBalanceUsdc: claimable.toString(), totalEarnedUsdc: total.toString() },
+    pendingPayouts: settlements.map((s) => ({
+      id: String(s.id),
+      payoutIdOnchain: String(s.payout_id_onchain),
+      campaignId: String(s.campaign_id),
+      deviceAddress: s.device_address,
+      venueName: (s.devices as { name: string } | null)?.name ?? null,
+      plays: s.plays,
+      amountUsdc: String(s.host_amount),
+      proofRoot: s.proof_root,
+      unlockAt: iso(s.unlock_at),
+      disputed: s.disputed,
+      slashed: s.slashed,
+      claimed: s.claimed,
+      claimable: isClaimable(s, now),
+      txHash: s.tx_hash,
+      claimedTxHash: s.claimed_tx_hash,
+    })),
+  };
+}
+
+/** GET /public/stats — counter Landing Page, data real only. */
+export async function publicStats() {
+  await syncIfStale();
+  const [stats, recent] = await Promise.all([
+    db().rpc('public_stats', { p_online_sec: tuning().onlineTimeoutSec }).then(must),
+    db()
+      .from('play_logs')
+      .select('id, campaign_id, device_address, played_at, screenshot_url, devices(name), settlements(proof_root, tx_hash)')
+      .eq('status', 'VALID')
+      .order('created_at', { ascending: false })
+      .limit(10)
+      .then(must),
+  ]);
+  return {
+    ...(stats as Record<string, unknown>),
+    recentProofs: recent.map((l) => {
+      const st = l.settlements as { proof_root: string; tx_hash: string } | null;
+      return {
+        logId: String(l.id),
+        campaignId: String(l.campaign_id),
+        deviceAddress: l.device_address,
+        venueName: (l.devices as { name: string } | null)?.name ?? null,
+        playedAt: l.played_at,
+        screenshotUrl: l.screenshot_url,
+        proofRoot: st?.proof_root ?? null,
+        txHash: st?.tx_hash ?? null,
+      };
+    }),
+  };
+}
