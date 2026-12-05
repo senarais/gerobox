@@ -21,3 +21,6 @@ contracts/lib/
 .env.local
 .DS_Store
 Thumbs.db
+
+# Index lokal CodeGraph
+.codegraph/
