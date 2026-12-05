@@ -1,0 +1,269 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum DeviceStatus {
+  UNPAIRED
+  ACTIVE
+  PAUSED
+  SUSPENDED
+}
+
+enum VenueCategory {
+  COFFEESHOP
+  WARKOP
+  BARBERSHOP
+  KLINIK
+  OTHER
+}
+
+enum SlotTier {
+  REGULAR
+  PRIME
+}
+
+enum MediaType {
+  VIDEO
+  IMAGE
+}
+
+enum AdFormat {
+  FULLSCREEN
+  LBAR
+}
+
+enum CampaignStatus {
+  ACTIVE
+  PAUSED
+  ENDED
+  REJECTED
+}
+
+enum PlayLogStatus {
+  VALID
+  REJECTED
+}
+
+enum RejectReason {
+  INVALID_SIGNATURE
+  DEVICE_INACTIVE
+  HDMI_DISCONNECTED
+  OUTSIDE_OPERATING_HOURS
+  OUTSIDE_CAMPAIGN_SLOT
+  MEDIA_HASH_MISMATCH
+  INVALID_SEQ_REPLAY
+  RATE_LIMIT_EXCEEDED
+  ANOMALY_BSSID_EDID
+}
+
+model Device {
+  address             String        @id @db.VarChar(42) // lowercase 0x...
+  hostAddress         String?       @map("host_address") @db.VarChar(42)
+  name                String        @default("Unnamed Venue") @db.VarChar(120)
+  category            VenueCategory @default(COFFEESHOP)
+  locationLabel       String        @default("") @map("location_label") @db.VarChar(200)
+  timezone            String        @default("Asia/Jakarta") @db.VarChar(64)
+
+  // Jam Operasional & Dayparting Pricing (micro-USDC, 6 desimal)
+  openHour            Int           @default(9) @map("open_hour")      // 0..23
+  closeHour           Int           @default(22) @map("close_hour")    // 1..24 (eksklusif atau inklusif, lihat Sec 5)
+  primeHours          Int[]         @default([11, 12, 13, 17, 18, 19, 20]) @map("prime_hours")
+  regularPrice        BigInt        @default(50000) @map("regular_price")  // 0.05 USDC / tayang
+  primePrice          BigInt        @default(100000) @map("prime_price")   // 0.10 USDC / tayang
+  maxSlotsPerHour     Int           @default(12) @map("max_slots_per_hour") // maks 12 slot/jam (3 menit)
+
+  // Hardware Fingerprint & Telemetry
+  edidHash            String?       @map("edid_hash") @db.VarChar(66)
+  edidLabel           String?       @map("edid_label") @db.VarChar(120)
+  wifiBssidHash       String?       @map("wifi_bssid_hash") @db.VarChar(66)
+  wifiSsid            String?       @map("wifi_ssid") @db.VarChar(64)
+  lastHdmiState       Boolean       @default(false) @map("last_hdmi_state")
+  lastHpdRaw          String?       @map("last_hpd_raw") @db.VarChar(16)
+  appVersion          String?       @map("app_version") @db.VarChar(32)
+  cacheBytes          BigInt        @default(0) @map("cache_bytes")
+  lastSeq             BigInt        @default(0) @map("last_seq")
+  lastPlayedAt        BigInt        @default(0) @map("last_played_at")
+  lastHeartbeatAt     DateTime?     @map("last_heartbeat_at")
+
+  // Alur Pairing 2-Langkah (Anti Front-Running)
+  pairingCode         String?       @map("pairing_code") @db.VarChar(12)
+  pendingHostAddress  String?       @map("pending_host_address") @db.VarChar(42)
+  pairingSignature    String?       @map("pairing_signature") @db.VarChar(132)
+  pairingInitiatedAt  DateTime?     @map("pairing_initiated_at")
+
+  // Status On-Chain & Operasional
+  registeredOnchain   Boolean       @default(false) @map("registered_onchain")
+  registeredAt        DateTime?     @map("registered_at")
+  status              DeviceStatus  @default(UNPAIRED)
+  anomalyFlag         Boolean       @default(false) @map("anomaly_flag")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  campaignDevices     CampaignDevice[]
+  playLogs            PlayLog[]
+  screenshots         Screenshot[]
+  settlements         Settlement[]
+
+  @@index([hostAddress])
+  @@index([status, category])
+  @@index([lastHeartbeatAt])
+  @@map("devices")
+}
+
+model Campaign {
+  id                  BigInt         @id // Sama dengan campaignId on-chain dari CampaignEscrow
+  advertiser          String         @db.VarChar(42) // lowercase 0x...
+  title               String         @default("Untitled Campaign") @db.VarChar(120)
+  mediaCid            String         @map("media_cid") @db.VarChar(128)
+  mediaUrl            String         @map("media_url") @db.Text
+  mediaHash           String         @map("media_hash") @db.VarChar(66) // 0x + SHA-256 hex
+  mediaType           MediaType      @default(VIDEO) @map("media_type")
+  format              AdFormat       @default(FULLSCREEN)
+  durationSec         Int            @default(15) @map("duration_sec")
+
+  // Dayparting & Anggaran (micro-USDC)
+  slotTier            SlotTier       @default(REGULAR) @map("slot_tier")
+  slotStartHour       Int            @map("slot_start_hour") // 0..23
+  slotEndHour         Int            @map("slot_end_hour")   // 0..23 (inklusif jam akhir; lihat Sec 5)
+  slotsPerHour        Int            @default(1) @map("slots_per_hour") // 1..12
+  pricePerPlay        BigInt         @map("price_per_play")
+  budget              BigInt         // Total deposit escrow awal
+  spentAmount         BigInt         @default(0) @map("spent_amount")
+  endsAt              DateTime       @map("ends_at")
+
+  status              CampaignStatus @default(ACTIVE)
+  txHash              String?        @map("tx_hash") @db.VarChar(66)
+  moderationReason    String?        @map("moderation_reason") @db.Text
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
+
+  campaignDevices     CampaignDevice[]
+  playLogs            PlayLog[]
+  screenshots         Screenshot[]
+  settlements         Settlement[]
+
+  @@index([advertiser, status])
+  @@index([status, endsAt])
+  @@map("campaigns")
+}
+
+model CampaignDevice {
+  campaignId          BigInt   @map("campaign_id")
+  deviceAddress       String   @map("device_address") @db.VarChar(42)
+  firstPlayCaptured   Boolean  @default(false) @map("first_play_captured")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  campaign            Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  device              Device   @relation(fields: [deviceAddress], references: [address], onDelete: Cascade)
+
+  @@id([campaignId, deviceAddress])
+  @@index([deviceAddress])
+  @@map("campaign_devices")
+}
+
+model PlayLog {
+  id                  BigInt        @id @default(autoincrement())
+  deviceAddress       String        @map("device_address") @db.VarChar(42)
+  campaignId          BigInt        @map("campaign_id")
+  seq                 BigInt
+  playedAt            BigInt        @map("played_at") // Unix timestamp detik (uint64)
+  durationSec         Int           @map("duration_sec")
+  hdmiConnected       Boolean       @map("hdmi_connected")
+  mediaHash           String        @map("media_hash") @db.VarChar(66)
+  edidHash            String        @map("edid_hash") @db.VarChar(66)
+  wifiBssidHash       String        @map("wifi_bssid_hash") @db.VarChar(66)
+  screenshotHash      String        @map("screenshot_hash") @db.VarChar(66)
+  screenshotUrl       String?       @map("screenshot_url") @db.Text
+  signature           String        @db.VarChar(132)
+
+  status              PlayLogStatus
+  rejectReason        RejectReason? @map("reject_reason")
+  settlementId        BigInt?       @map("settlement_id")
+  createdAt           DateTime      @default(now()) @map("created_at")
+
+  device              Device        @relation(fields: [deviceAddress], references: [address])
+  campaign            Campaign      @relation(fields: [campaignId], references: [id])
+  settlement          Settlement?   @relation(fields: [settlementId], references: [id])
+
+  // Anti-replay unik untuk log valid per device; log ditolak tetap tersimpan untuk audit
+  @@index([deviceAddress, seq])
+  @@index([campaignId, deviceAddress, status, settlementId])
+  @@index([status, createdAt(sort: Desc)])
+  @@index([playedAt])
+  @@map("play_logs")
+}
+
+model Screenshot {
+  id                  BigInt    @id @default(autoincrement())
+  deviceAddress       String    @map("device_address") @db.VarChar(42)
+  campaignId          BigInt    @map("campaign_id")
+  sha256              String    @db.VarChar(66) // 0x + 64 hex
+  nonce               String?   @db.VarChar(64) // null jika First-Play Capture
+  storageKey          String    @map("storage_key") @db.Text
+  url                 String    @db.Text
+  sizeBytes           Int       @map("size_bytes")
+  capturedAt          DateTime  @default(now()) @map("captured_at")
+
+  device              Device    @relation(fields: [deviceAddress], references: [address])
+  campaign            Campaign  @relation(fields: [campaignId], references: [id])
+
+  @@index([campaignId, capturedAt(sort: Desc)])
+  @@index([deviceAddress, sha256])
+  @@map("screenshots")
+}
+
+model Settlement {
+  id                  BigInt    @id @default(autoincrement())
+  payoutIdOnchain     BigInt    @unique @map("payout_id_onchain")
+  campaignId          BigInt    @map("campaign_id")
+  deviceAddress       String    @map("device_address") @db.VarChar(42)
+  hostAddress         String    @map("host_address") @db.VarChar(42)
+  plays               Int
+  grossAmount         BigInt    @map("gross_amount") // plays * pricePerPlay
+  hostAmount          BigInt    @map("host_amount")  // 80%
+  feeAmount           BigInt    @map("fee_amount")   // 20%
+  proofRoot           String    @map("proof_root") @db.VarChar(66)
+  unlockAt            DateTime  @map("unlock_at")
+  disputed            Boolean   @default(false)
+  disputeEvidenceHash String?   @map("dispute_evidence_hash") @db.VarChar(66)
+  disputeReason       String?   @map("dispute_reason") @db.Text
+  slashed             Boolean   @default(false)
+  claimed             Boolean   @default(false)
+  claimedTxHash       String?   @map("claimed_tx_hash") @db.VarChar(66)
+  txHash              String    @map("tx_hash") @db.VarChar(66)
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  campaign            Campaign  @relation(fields: [campaignId], references: [id])
+  device              Device    @relation(fields: [deviceAddress], references: [address])
+  playLogs            PlayLog[]
+
+  @@index([hostAddress, claimed, disputed])
+  @@index([campaignId, createdAt(sort: Desc)])
+  @@map("settlements")
+}
+
+model AuthNonce {
+  nonce               String   @id @db.VarChar(64)
+  address             String?  @db.VarChar(42)
+  expiresAt           DateTime @map("expires_at")
+  used                Boolean  @default(false)
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("auth_nonces")
+}
+
+model SyncCursor {
+  contractName        String   @id @map("contract_name") @db.VarChar(64)
+  lastSyncedBlock     BigInt   @default(0) @map("last_synced_block")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@map("sync_cursors")
+}

@@ -1,0 +1,20 @@
+{
+    "device": "0x2c7536e3605d9c16a7a3d7b1898e529396a65c23",
+    "host": "0x9a12000000000000000000000000000000001f04",
+    "registry": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    "payload": {
+        "campaignId": 1,
+        "device": "0x2c7536e3605d9c16a7a3d7b1898e529396a65c23",
+        "mediaHash": "0x4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+        "playedAt": 1764917120,
+        "durationSec": 15,
+        "seq": 42,
+        "hdmiConnected": true,
+        "edidHash": "0x9667a228e8d57d3669b64000acc388e9a93e90f5f26141331bdfaf62f2449610",
+        "wifiBssidHash": "0xffed922d5d85654235f9a9582c916b62504eaa4412a985b9ea4addead4112f4e",
+        "screenshotHash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "playLogSigRegistry": "0x92ad9a6ba1804b4b76e1658df631056e254839c5db5f3ab3536c2006fb9650051ab76e524badbb96dea14d2d2e69716dbdbb58bb9b41d12f2667c1282b4293b21c",
+    "playLogSigZeroRegistry": "0x767a66c39d191a61a4f5366d6738e86ec816d121b608c35b99a90cc0e9b5d4403c73e10e53e02e4850bcb82ff7b9167e5b1c47805c596b4c40ddbbd722a10f5f1b",
+    "pairingSig": "0x1bde7a6fea9562faa5de666315447bb8be8cca1d817d7e008ddbb8f0c9b070ce6e000e615bf502e42855528019e3c43036de62c5c35145f7e5fe9c51a315cffd1c"
+}
