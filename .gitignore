@@ -1,0 +1,17 @@
+# Android / Gradle build outputs & local config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.iml
+.idea/
+.gradle/
+build/
+
+# Secrets & OS
+.env
+.env.local
+.DS_Store
+Thumbs.db
