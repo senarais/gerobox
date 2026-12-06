@@ -77,12 +77,12 @@ data class CampaignItem(
         fun fromJson(obj: JSONObject): CampaignItem = CampaignItem(
             id = obj.getLong("id"),
             mediaUrl = obj.getString("mediaUrl"),
-            mediaHash = obj.optString("mediaHash", ""),
-            mediaType = obj.optString("mediaType", "IMAGE"),
+            mediaHash = obj.optNonNullString("mediaHash") ?: "",
+            mediaType = obj.optNonNullString("mediaType") ?: "IMAGE",
             durationSec = obj.optInt("durationSec", 15),
             slotStartHour = obj.optInt("slotStartHour", 0),
             slotEndHour = obj.optInt("slotEndHour", 23),
-            format = obj.optString("format", "FULLSCREEN").uppercase(),
+            format = (obj.optNonNullString("format") ?: "FULLSCREEN").uppercase(),
         )
     }
 }
@@ -106,7 +106,7 @@ data class PlaylistResponse(
             return PlaylistResponse(
                 openHour = obj.optInt("openHour", 9),
                 closeHour = obj.optInt("closeHour", 22),
-                venueName = obj.optString("venueName", "DePIN Venue"),
+                venueName = obj.optNonNullString("venueName") ?: "DePIN Venue",
                 campaigns = list,
             )
         }
@@ -125,7 +125,7 @@ data class HeartbeatResponse(
                 obj.has("serverTimestamp") -> obj.getLong("serverTimestamp")
                 else -> System.currentTimeMillis() / 1000L
             }
-            val nonce = obj.optString("captureNonce", "").ifBlank { null }
+            val nonce = obj.optNonNullString("captureNonce")
             val targetId = if (obj.has("targetCampaignId") && !obj.isNull("targetCampaignId")) {
                 obj.getLong("targetCampaignId")
             } else {
@@ -148,8 +148,11 @@ data class PairingStatusResponse(
     companion object {
         fun fromJson(obj: JSONObject): PairingStatusResponse = PairingStatusResponse(
             registered = obj.optBoolean("registered", false),
-            hostAddress = obj.optString("hostAddress", "").ifBlank { null },
-            registryAddress = obj.optString("registryAddress", "").ifBlank { null },
+            hostAddress = obj.optNonNullString("hostAddress"),
+            registryAddress = obj.optNonNullString("registryAddress"),
         )
     }
 }
+
+private fun JSONObject.optNonNullString(key: String): String? =
+    if (has(key) && !isNull(key)) optString(key, "").takeIf { it.isNotBlank() } else null

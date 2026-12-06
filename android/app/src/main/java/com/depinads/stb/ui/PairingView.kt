@@ -18,6 +18,7 @@ import com.depinads.stb.network.ApiClient
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +58,7 @@ class PairingView(
     private var pollJob: Job? = null
     private var hwJob: Job? = null
     private var signedForHost: String? = null
+    private var pairedNotified = false
 
     init {
         orientation = HORIZONTAL
@@ -247,7 +249,12 @@ class PairingView(
         if (pollJob?.isActive != true) {
             pollJob = scope.launch {
                 while (isActive) {
-                    pollPairingOnce()
+                    try {
+                        pollPairingOnce()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
                     delay(POLL_INTERVAL_MS)
                 }
             }
@@ -278,11 +285,13 @@ class PairingView(
             prefs.registryAddress = status.registryAddress
         }
         if (status.registered) {
+            if (pairedNotified) return
+            pairedNotified = true
             prefs.isRegistered = true
             status.hostAddress?.let { prefs.hostAddress = it }
             statusText.text = "Box terdaftar. Memulai layar utama..."
             statusText.setTextColor(TvColors.STATUS_OK)
-            stop()
+            hwJob?.cancel()
             delay(800L)
             onPaired()
             return
