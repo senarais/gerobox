@@ -50,7 +50,7 @@ class NetworkView(
         mainCol.addView(heading)
 
         val desc = TextView(context).apply {
-            text = "Sambungkan jaringan terlebih dahulu agar box dapat didaftarkan ke wallet host."
+            text = "Sambungkan jaringan terlebih dahulu agar box dapat didaftarkan ke akun Host."
             setTextColor(TvColors.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setPadding(0, 0, 0, dp(32))

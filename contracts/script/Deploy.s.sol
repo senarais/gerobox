@@ -2,7 +2,6 @@
 pragma solidity ^0.8.24;
 
 import {Script} from "forge-std/Script.sol";
-import {MockUSDC} from "../src/MockUSDC.sol";
 import {DeviceRegistry} from "../src/DeviceRegistry.sol";
 import {CampaignEscrow} from "../src/CampaignEscrow.sol";
 
@@ -16,16 +15,10 @@ contract DeployScript is Script {
 
         vm.startBroadcast(deployerPrivateKey);
 
-        MockUSDC usdc = new MockUSDC();
-        DeviceRegistry registry = new DeviceRegistry(adminAddress);
-        CampaignEscrow escrow = new CampaignEscrow(
-            address(usdc),
-            address(registry),
-            adminAddress,
-            aggregatorAddress,
-            challengeWindow,
-            settleGracePeriod
-        );
+        // Aggregator key = backend operator: submits every tx (users have no wallets).
+        DeviceRegistry registry = new DeviceRegistry(adminAddress, aggregatorAddress);
+        CampaignEscrow escrow =
+            new CampaignEscrow(address(registry), adminAddress, aggregatorAddress, challengeWindow, settleGracePeriod);
 
         vm.stopBroadcast();
 
@@ -36,13 +29,8 @@ contract DeployScript is Script {
         string memory paramsJson = vm.serializeUint(paramsKey, "feeBps", escrow.FEE_BPS());
 
         string memory contractsKey = "contracts";
-        vm.serializeAddress(contractsKey, "MockUSDC", address(usdc));
         vm.serializeAddress(contractsKey, "DeviceRegistry", address(registry));
-        string memory contractsJson = vm.serializeAddress(
-            contractsKey,
-            "CampaignEscrow",
-            address(escrow)
-        );
+        string memory contractsJson = vm.serializeAddress(contractsKey, "CampaignEscrow", address(escrow));
 
         string memory rolesKey = "roles";
         vm.serializeAddress(rolesKey, "admin", adminAddress);

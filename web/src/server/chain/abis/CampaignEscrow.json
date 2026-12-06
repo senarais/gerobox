@@ -3,11 +3,6 @@
     "type": "constructor",
     "inputs": [
       {
-        "name": "token_",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "deviceRegistry_",
         "type": "address",
         "internalType": "address"
@@ -141,19 +136,6 @@
   },
   {
     "type": "function",
-    "name": "accumulatedPlatformFee",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "campaigns",
     "inputs": [
       {
@@ -198,21 +180,13 @@
   },
   {
     "type": "function",
-    "name": "claim",
-    "inputs": [
-      {
-        "name": "payoutIds",
-        "type": "uint256[]",
-        "internalType": "uint256[]"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "createCampaign",
     "inputs": [
+      {
+        "name": "advertiser",
+        "type": "address",
+        "internalType": "address"
+      },
       {
         "name": "mediaHash",
         "type": "bytes32",
@@ -232,6 +206,11 @@
         "name": "endsAt",
         "type": "uint64",
         "internalType": "uint64"
+      },
+      {
+        "name": "paymentRef",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "outputs": [
@@ -398,7 +377,7 @@
         "internalType": "bool"
       },
       {
-        "name": "claimed",
+        "name": "slashed",
         "type": "bool",
         "internalType": "bool"
       }
@@ -532,19 +511,6 @@
   },
   {
     "type": "function",
-    "name": "token",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract IERC20"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "usedRoots",
     "inputs": [
       {
@@ -561,32 +527,6 @@
       }
     ],
     "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "withdrawPlatformFee",
-    "inputs": [
-      {
-        "name": "to",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "withdrawRemaining",
-    "inputs": [
-      {
-        "name": "campaignId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
   },
   {
     "type": "event",
@@ -627,6 +567,12 @@
         "type": "uint64",
         "indexed": false,
         "internalType": "uint64"
+      },
+      {
+        "name": "paymentRef",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
       }
     ],
     "anonymous": false
@@ -646,31 +592,6 @@
         "type": "bool",
         "indexed": false,
         "internalType": "bool"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "Claimed",
-    "inputs": [
-      {
-        "name": "payoutId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "host",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint128",
-        "indexed": false,
-        "internalType": "uint128"
       }
     ],
     "anonymous": false
@@ -709,50 +630,6 @@
         "type": "bool",
         "indexed": false,
         "internalType": "bool"
-      },
-      {
-        "name": "amount",
-        "type": "uint128",
-        "indexed": false,
-        "internalType": "uint128"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "PlatformFeeWithdrawn",
-    "inputs": [
-      {
-        "name": "to",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "RemainingWithdrawn",
-    "inputs": [
-      {
-        "name": "campaignId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "advertiser",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
       },
       {
         "name": "amount",
@@ -955,27 +832,6 @@
   },
   {
     "type": "error",
-    "name": "EmptyPayoutList",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "GracePeriodNotElapsed",
-    "inputs": [
-      {
-        "name": "campaignId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "withdrawableAt",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "InsufficientCampaignBudget",
     "inputs": [
       {
@@ -1014,49 +870,6 @@
     "type": "error",
     "name": "InvalidProofRoot",
     "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "NotCampaignAdvertiser",
-    "inputs": [
-      {
-        "name": "campaignId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "caller",
-        "type": "address",
-        "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "NotPayoutHost",
-    "inputs": [
-      {
-        "name": "payoutId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "caller",
-        "type": "address",
-        "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "NothingToWithdraw",
-    "inputs": [
-      {
-        "name": "campaignId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
   },
   {
     "type": "error",
@@ -1104,44 +917,12 @@
   },
   {
     "type": "error",
-    "name": "PayoutStillLocked",
-    "inputs": [
-      {
-        "name": "payoutId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "unlockAt",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "ProofRootAlreadyUsed",
     "inputs": [
       {
         "name": "proofRoot",
         "type": "bytes32",
         "internalType": "bytes32"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "ReentrancyGuardReentrantCall",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "SafeERC20FailedOperation",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
       }
     ]
   },

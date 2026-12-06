@@ -1,14 +1,16 @@
 import 'server-only';
-import type { Hex } from 'viem';
+import { keccak256, stringToHex, type Hex } from 'viem';
 import { z } from 'zod';
 import { syncIfStale } from '../aggregator/indexer';
 import { runSettlementBatch } from '../aggregator/settler';
 import { isAdminRequest, requireAdmin } from '../auth/guards';
-import { chain, readPayout } from '../chain/client';
+import { chain, operatorWrite, readPayout } from '../chain/client';
 import { db, must, num } from '../db';
 import { env } from '../env';
-import { ApiError, iso, parse, readJson, ZERO_ADDRESS, zAddress, zBytes32, zId, zTxHash } from '../http';
+import { ApiError, iso, parse, readJson, ZERO_ADDRESS, zAddress, zId } from '../http';
 import { campaignDto, payoutDto } from './dto';
+import { withdrawalDto } from './devices';
+import { activateOrder, paymentDto } from './payments';
 
 const REJECT_REASONS = [
   'INVALID_SIGNATURE',
@@ -31,7 +33,7 @@ export async function settlementQueue(req: Request) {
     db()
       .from('settlements')
       .select('*')
-      .eq('claimed', false)
+      .eq('slashed', false)
       .or(`unlock_at.gt.${new Date().toISOString()},disputed.eq.true`)
       .order('created_at', { ascending: false })
       .then(must),
@@ -42,7 +44,7 @@ export async function settlementQueue(req: Request) {
       deviceAddress: g.device_address,
       venueName: g.venue_name,
       unsettledPlays: g.unsettled_plays,
-      estimatedGrossUsdc: (BigInt(g.price_per_play) * BigInt(g.unsettled_plays)).toString(),
+      estimatedGrossIdr: (BigInt(g.price_per_play) * BigInt(g.unsettled_plays)).toString(),
     })),
     pendingPayouts: payouts.map(payoutDto),
   };
@@ -68,7 +70,7 @@ export async function settleNow(req: Request) {
 /** GET /admin/rejected-logs — admin; publik read-only saat DEMO_MODE (demo anti-fraud live). */
 export async function rejectedLogs(req: Request) {
   if (!env().DEMO_MODE && !(await isAdminRequest(req))) {
-    throw new ApiError(403, 'FORBIDDEN', 'Endpoint admin butuh x-admin-api-key atau JWT wallet admin.');
+    throw new ApiError(403, 'FORBIDDEN', 'Endpoint admin butuh akun Google admin atau x-admin-api-key.');
   }
   const q = parse(
     z.object({
@@ -107,7 +109,8 @@ export async function moderateCampaign(req: Request, rawId: string) {
   const b = parse(z.object({ status: z.enum(['ACTIVE', 'PAUSED', 'REJECTED']), reason: z.string().max(2000).optional() }), await readJson(req));
   const c = must(await db().from('campaigns').select('status').eq('id', id).maybeSingle());
   if (!c) throw new ApiError(404, 'CAMPAIGN_NOT_FOUND', 'Kampanye tidak ditemukan.');
-  if (c.status === 'ENDED') throw new ApiError(409, 'CAMPAIGN_ENDED', 'Kampanye sudah berakhir (sisa dana ditarik).');
+  if (c.status === 'ENDED') throw new ApiError(409, 'CAMPAIGN_ENDED', 'Kampanye sudah berakhir.');
+  if ((b.status === 'ACTIVE') !== (c.status === 'ACTIVE')) await operatorWrite('escrow', 'setActive', [BigInt(id), b.status === 'ACTIVE']);
   const updated = must(
     await db().from('campaigns').update({ status: b.status, moderation_reason: b.reason ?? null }).eq('id', id).select('*, campaign_devices(device_address)').single(),
   );
@@ -119,7 +122,7 @@ async function syncPayoutFromChain(payoutId: bigint, txHash?: string) {
   if (txHash) await chain().publicClient.waitForTransactionReceipt({ hash: txHash as Hex, timeout: 30_000 }).catch(() => null);
   const p = await readPayout(payoutId);
   if (p.host === ZERO_ADDRESS) throw new ApiError(404, 'PAYOUT_NOT_FOUND', 'Payout tidak ada di CampaignEscrow.');
-  return { disputed: p.disputed, claimed: p.claimed, slashed: p.disputed && p.claimed };
+  return { disputed: p.disputed, slashed: p.slashed, claimed: p.slashed };
 }
 
 async function settlementOr404(payoutId: bigint) {
@@ -127,18 +130,21 @@ async function settlementOr404(payoutId: bigint) {
   if (!s) throw new ApiError(404, 'PAYOUT_NOT_FOUND', 'Settlement belum tercatat di database.');
 }
 
-/** POST /admin/disputes/:payoutId/flag — metadata pelengkap CampaignEscrow.flagDispute(). */
+/** POST /admin/disputes/:payoutId/flag — operator memanggil CampaignEscrow.flagDispute(). */
 export async function flagDispute(req: Request, rawPayoutId: string) {
   await requireAdmin(req);
   const payoutId = parse(zId, rawPayoutId);
-  const b = parse(z.object({ evidenceHash: zBytes32, reason: z.string().max(2000).default(''), txHash: zTxHash.optional() }), await readJson(req));
+  const b = parse(z.object({ reason: z.string().trim().min(3).max(2000) }), await readJson(req));
   await settlementOr404(payoutId);
-  const state = await syncPayoutFromChain(payoutId, b.txHash);
+  // Bukti = hash alasan tertulis admin (teks lengkap di DB, hash di chain).
+  const evidenceHash = keccak256(stringToHex(b.reason));
+  const { hash } = await operatorWrite('escrow', 'flagDispute', [payoutId, evidenceHash]);
+  const state = await syncPayoutFromChain(payoutId, hash);
   return payoutDto(
     must(
       await db()
         .from('settlements')
-        .update({ ...state, dispute_evidence_hash: b.evidenceHash, dispute_reason: b.reason || null })
+        .update({ ...state, dispute_evidence_hash: evidenceHash, dispute_reason: b.reason })
         .eq('payout_id_onchain', num(payoutId))
         .select('*')
         .single(),
@@ -146,12 +152,50 @@ export async function flagDispute(req: Request, rawPayoutId: string) {
   );
 }
 
-/** POST /admin/disputes/:payoutId/resolve — metadata pelengkap CampaignEscrow.resolveDispute(). */
+/** POST /admin/disputes/:payoutId/resolve — operator memanggil CampaignEscrow.resolveDispute(). */
 export async function resolveDispute(req: Request, rawPayoutId: string) {
   await requireAdmin(req);
   const payoutId = parse(zId, rawPayoutId);
-  const b = parse(z.object({ slash: z.boolean(), txHash: zTxHash.optional() }), await readJson(req));
+  const b = parse(z.object({ slash: z.boolean() }), await readJson(req));
   await settlementOr404(payoutId);
-  const state = await syncPayoutFromChain(payoutId, b.txHash);
+  const { hash } = await operatorWrite('escrow', 'resolveDispute', [payoutId, b.slash]);
+  const state = await syncPayoutFromChain(payoutId, hash);
   return payoutDto(must(await db().from('settlements').update(state).eq('payout_id_onchain', num(payoutId)).select('*').single()));
+}
+
+/** GET /admin/withdrawals — antrean penarikan host. */
+export async function listWithdrawals(req: Request) {
+  await requireAdmin(req);
+  const rows = must(await db().from('withdrawals').select('*').order('created_at', { ascending: false }).limit(200));
+  return { withdrawals: rows.map(withdrawalDto) };
+}
+
+/** PATCH /admin/withdrawals/:id — tandai sudah ditransfer (PAID) atau tolak (REJECTED, saldo kembali). */
+export async function processWithdrawal(req: Request, rawId: string) {
+  await requireAdmin(req);
+  const id = num(parse(zId, rawId));
+  const b = parse(z.object({ status: z.enum(['PAID', 'REJECTED']), note: z.string().max(500).optional() }), await readJson(req));
+  const [row] = must(
+    await db()
+      .from('withdrawals')
+      .update({ status: b.status, note: b.note ?? null, processed_at: new Date().toISOString() })
+      .eq('id', id)
+      .eq('status', 'REQUESTED')
+      .select('*'),
+  );
+  if (!row) throw new ApiError(409, 'NOT_REQUESTED', 'Penarikan tidak ditemukan atau sudah diproses.');
+  return withdrawalDto(row);
+}
+
+/** GET /admin/payments — order Midtrans yang bermasalah / terbaru. */
+export async function listAdminPayments(req: Request) {
+  await requireAdmin(req);
+  const rows = must(await db().from('payments').select('*').order('created_at', { ascending: false }).limit(100));
+  return { payments: rows.map((p) => ({ ...paymentDto(p), email: p.email })) };
+}
+
+/** POST /admin/payments/:orderId/retry — ulangi aktivasi on-chain untuk order lunas yang gagal. */
+export async function retryPayment(req: Request, orderId: string) {
+  await requireAdmin(req);
+  return paymentDto(await activateOrder(orderId));
 }

@@ -1,9 +1,11 @@
-import { formatUnits, parseUnits } from 'viem';
-
-/** micro-USDC (string integer / bigint) -> "0.05". */
-export const usdc = (v: string | bigint | null | undefined) => (v == null ? '-' : formatUnits(BigInt(v), 6));
-/** "0.05" -> "50000" (string integer micro-USDC). */
-export const toMicro = (v: string) => parseUnits(v || '0', 6).toString();
+const rupiah = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
+/** Rupiah (string integer / bigint / number) -> "Rp 12.500". */
+export const idr = (v: string | bigint | number | null | undefined) => (v == null ? '-' : rupiah.format(Number(v)));
+/** "12.500" / "12500" -> 12500n; input tidak valid -> 0n. */
+export const toIdr = (v: string) => {
+  const digits = v.replace(/[^0-9]/g, '');
+  return digits ? BigInt(digits) : 0n;
+};
 
 export const short = (a?: string | null, n = 4) => (a ? `${a.slice(0, 2 + n)}...${a.slice(-n)}` : '-');
 export const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;

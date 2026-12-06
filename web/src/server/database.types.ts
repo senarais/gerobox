@@ -141,7 +141,33 @@ type SettlementsRow = {
   updated_at: string;
 };
 
-type AuthNoncesRow = { address: string | null; created_at: string; expires_at: string; nonce: string; used: boolean };
+type PaymentsRow = {
+  account_id: string;
+  campaign_id: number | null;
+  created_at: string;
+  draft: Json;
+  email: string;
+  error: string | null;
+  gross_idr: number;
+  midtrans_status: string | null;
+  order_id: string;
+  status: string;
+  tx_hash: string | null;
+  updated_at: string;
+};
+type WithdrawalsRow = {
+  account_holder: string;
+  account_id: string;
+  account_number: string;
+  amount_idr: number;
+  bank_name: string;
+  created_at: string;
+  email: string;
+  id: number;
+  note: string | null;
+  processed_at: string | null;
+  status: string;
+};
 type CaptureChallengesRow = { campaign_id: number; created_at: string; device_address: string; expires_at: string; nonce: string; used: boolean };
 type SyncCursorsRow = { contract_name: string; last_synced_block: number; updated_at: string };
 type LeasesRow = { name: string; expires_at: string };
@@ -164,7 +190,6 @@ export type Database = {
   __InternalSupabase: { PostgrestVersion: '17.1' };
   public: {
     Tables: {
-      auth_nonces: Table<AuthNoncesRow, 'nonce' | 'expires_at'>;
       campaign_devices: Table<
         CampaignDevicesRow,
         'campaign_id' | 'device_address',
@@ -187,6 +212,7 @@ export type Database = {
       >;
       devices: Table<DevicesRow, 'address'>;
       leases: Table<LeasesRow, 'name' | 'expires_at'>;
+      payments: Table<PaymentsRow, 'account_id' | 'draft' | 'email' | 'gross_idr' | 'order_id'>;
       play_logs: Table<
         PlayLogsRow,
         | 'campaign_id'
@@ -234,6 +260,7 @@ export type Database = {
         ]
       >;
       sync_cursors: Table<SyncCursorsRow, 'contract_name'>;
+      withdrawals: Table<WithdrawalsRow, 'account_holder' | 'account_id' | 'account_number' | 'amount_idr' | 'bank_name' | 'email'>;
     };
     Views: { [_ in never]: never };
     Functions: {
@@ -244,6 +271,7 @@ export type Database = {
         Returns: { device_address: string; hour: number; last_played_at: number | null; rejected_plays: number; valid_plays: number }[];
       };
       campaign_play_counts: { Args: { p_ids: number[] }; Returns: { campaign_id: string; rejected_plays: number; valid_plays: number }[] };
+      host_balance: { Args: { p_account: string }; Returns: { available: number; earned: number; pending: number; withdrawn: number }[] };
       public_stats: { Args: { p_online_sec: number }; Returns: Json };
       record_play_log: {
         Args: { p: Json; p_demo: boolean; p_reason: string | null; p_server_now: number; p_signature: string };
@@ -252,6 +280,7 @@ export type Database = {
       record_settlement: { Args: { p_log_ids: number[]; s: Json }; Returns: Json };
       register_campaign: { Args: { c: Json; p_devices: string[] }; Returns: undefined };
       release_lease: { Args: { p_name: string }; Returns: undefined };
+      request_withdrawal: { Args: { w: Json }; Returns: WithdrawalsRow };
       unsettled_groups: {
         Args: { p_campaign_id?: number; p_device?: string };
         Returns: { campaign_id: string; device_address: string; price_per_play: string; unsettled_plays: number; venue_name: string }[];

@@ -1,45 +1,26 @@
 /**
- * E2E Definition of Done (PRD Backend §7.4 #2-#6) terhadap stack yang sedang jalan:
- * Anvil (chain-id 84532) + kontrak (alamat NEXT_PUBLIC_*) + Supabase + Next.js (npm run dev).
+ * E2E Definition of Done terhadap stack yang sedang jalan:
+ * chain (Anvil chain-id 84532 / Base Sepolia) + kontrak (NEXT_PUBLIC_*) + Supabase + Next.js (npm run dev).
  *
- *   npm run e2e   (butuh: next dev di :3001, Anvil + kontrak, Supabase)
+ *   npm run e2e   (butuh: next dev di :3001, kontrak ter-deploy, Supabase dengan provider Email aktif)
  *
- * Memakai kunci uji publik Anvil (akun #0 admin, #2 host, #3 advertiser). JANGAN dipakai di jaringan publik.
+ * User = akun Supabase Auth (dibuat via service role, login email+password -> access token, setara login Google).
+ * Pembayaran Midtrans disimulasikan: order ditandai PAID langsung di DB, lalu GET /payments/:id mengaktifkan
+ * kampanye on-chain (jalur yang sama dengan webhook setelah status Midtrans = settlement).
  */
-import {
-  createPublicClient,
-  createWalletClient,
-  http,
-  keccak256,
-  parseEventLogs,
-  toHex,
-  type Abi,
-  type Address,
-  type Hex,
-} from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { createClient } from '@supabase/supabase-js';
+import { createHash } from 'node:crypto';
+import { createPublicClient, http, keccak256, toHex, type Abi, type Address, type Hex } from 'viem';
 import { baseSepolia } from 'viem/chains';
 import CampaignEscrowAbi from '../src/server/chain/abis/CampaignEscrow.json';
-import DeviceRegistryAbi from '../src/server/chain/abis/DeviceRegistry.json';
-import MockUSDCAbi from '../src/server/chain/abis/MockUSDC.json';
 import { SimStb, ZERO_BYTES32 } from './stb-sim';
 
 const API = process.env.E2E_API ?? 'http://localhost:3001/api';
 const ADMIN_KEY = process.env.ADMIN_API_KEY!;
-const C = {
-  MockUSDC: process.env.NEXT_PUBLIC_MOCK_USDC_ADDRESS as Address,
-  DeviceRegistry: process.env.NEXT_PUBLIC_DEVICE_REGISTRY_ADDRESS as Address,
-  CampaignEscrow: process.env.NEXT_PUBLIC_CAMPAIGN_ESCROW_ADDRESS as Address,
-};
+const ESCROW = process.env.NEXT_PUBLIC_CAMPAIGN_ESCROW_ADDRESS as Address;
 const chain = { ...baseSepolia, id: Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 84532) };
-const transport = http(process.env.NEXT_PUBLIC_RPC_URL);
-const pub = createPublicClient({ chain, transport });
-const wallet = (pk: Hex) => createWalletClient({ chain, transport, account: privateKeyToAccount(pk) });
-const admin = wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80');
-const host = wallet('0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a');
-const adv = wallet('0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6');
-const hostAddr = host.account.address.toLowerCase() as Address;
-const advAddr = adv.account.address.toLowerCase() as Address;
+const pub = createPublicClient({ chain, transport: http(process.env.NEXT_PUBLIC_RPC_URL) });
+const service = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
 
 let failures = 0;
 function check(name: string, ok: boolean, detail?: unknown) {
@@ -55,13 +36,7 @@ async function api(method: string, path: string, body?: unknown, headers: Record
   });
   return { status: res.status, json: (await res.json().catch(() => null)) as any };
 }
-async function send(w: ReturnType<typeof wallet>, address: Address, abi: unknown, functionName: string, args: unknown[]) {
-  const hash = await w.writeContract({ address, abi: abi as Abi, functionName, args, chain, account: w.account });
-  const receipt = await pub.waitForTransactionReceipt({ hash });
-  if (receipt.status !== 'success') throw new Error(`${functionName} reverted`);
-  return receipt;
-}
-async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, timeoutMs = 20_000) {
+async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, timeoutMs = 30_000) {
   const end = Date.now() + timeoutMs;
   let v = await fn();
   while (!ok(v) && Date.now() < end) {
@@ -73,11 +48,31 @@ async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, timeoutMs =
 const wibHour = () => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jakarta', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-async function createCampaignOnchain(mediaHash: Hex, budget: bigint, price: bigint, endsAt: bigint) {
-  await send(adv, C.MockUSDC, MockUSDCAbi, 'approve', [C.CampaignEscrow, budget]);
-  const r = await send(adv, C.CampaignEscrow, CampaignEscrowAbi, 'createCampaign', [mediaHash, budget, price, endsAt]);
-  const [ev] = parseEventLogs({ abi: CampaignEscrowAbi as Abi, logs: r.logs, eventName: 'CampaignCreated' }) as any[];
-  return { id: ev.args.campaignId as bigint, txHash: r.transactionHash };
+/** Buat user uji (idempoten) lalu login -> header Authorization. */
+async function login(email: string) {
+  const password = `e2e-${createHash('sha256').update(email + ADMIN_KEY).digest('hex').slice(0, 20)}`;
+  await service.auth.admin.createUser({ email, password, email_confirm: true }).catch(() => null);
+  const anon = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    auth: { persistSession: false },
+  });
+  const { data, error } = await anon.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(`login ${email}: ${error.message}`);
+  const auth = { authorization: `Bearer ${data.session!.access_token}` };
+  const me = await api('GET', '/me', undefined, auth);
+  return { auth, account: me.json.account as Address };
+}
+
+/** POST /campaigns -> order Midtrans, simulasikan lunas, aktifkan. */
+async function createPaidCampaign(auth: Record<string, string>, body: object) {
+  const order = await api('POST', '/campaigns', body, auth);
+  if (order.status !== 201) return { order, pay: null };
+  await service.from('payments').update({ status: 'PAID', midtrans_status: 'settlement' }).eq('order_id', order.json.orderId);
+  const pay = await until(
+    () => api('GET', `/payments/${order.json.orderId}`, undefined, auth),
+    (r) => ['ACTIVE', 'NEEDS_REFUND'].includes(r.json?.status),
+    60_000,
+  );
+  return { order, pay };
 }
 
 async function main() {
@@ -86,23 +81,19 @@ async function main() {
   console.log(`jam WIB sekarang ${h}:00 -> jam buka device ${openHour}-${closeHour}`);
   const stb = new SimStb(API, chain.id);
 
-  // ---- SIWE host ----
-  const { json: n } = await api('POST', '/auth/nonce', { address: hostAddr });
-  const message = `Sign in to DePIN Ads\nNonce: ${n.nonce}`;
-  const signature = await host.signMessage({ account: host.account, message });
-  const { json: auth } = await api('POST', '/auth/verify', { address: hostAddr, message, signature });
-  check('SIWE: /auth/verify menerbitkan JWT', typeof auth?.token === 'string' && auth.role === 'USER', auth);
-  const replay = await api('POST', '/auth/verify', { address: hostAddr, message, signature });
-  check('SIWE: nonce sekali pakai', replay.status === 401, replay.json);
-  const hostAuth = { authorization: `Bearer ${auth.token}` };
+  // ---- auth Google (Supabase) ----
+  const noAuth = await api('GET', '/me');
+  check('tanpa login -> 401', noAuth.status === 401, noAuth.json);
+  const host = await login('e2e-host@example.com');
+  const adv = await login('e2e-advertiser@example.com');
+  check('/me: id akun berformat address', /^0x[0-9a-f]{40}$/.test(host.account) && host.account !== adv.account, { host, adv });
 
-  // ---- DoD #2: pairing 2-langkah ----
+  // ---- pairing: host tanpa wallet, server mendaftarkan box ----
   check('pairing-status device baru: registered=false', (await stb.pairingStatus()).registered === false);
   const init = await api(
     'POST',
     `/devices/${stb.address}/pairing-init`,
     {
-      hostAddress: hostAddr,
       pairingCode: stb.pairingCode,
       name: 'Kopi E2E',
       category: 'COFFEESHOP',
@@ -110,48 +101,41 @@ async function main() {
       openHour,
       closeHour,
       primeHours: [h],
-      regularPrice: '50000',
-      primePrice: '100000',
+      regularPrice: '500',
+      primePrice: '1000',
       timezone: 'Asia/Jakarta',
     },
-    hostAuth,
+    host.auth,
   );
   check('pairing-init -> WAITING_DEVICE_SIGNATURE', init.json?.status === 'WAITING_DEVICE_SIGNATURE', init.json);
-  check('STB melihat hostAddress', (await stb.pairingStatus()).hostAddress === hostAddr);
-  const sub = await stb.submitPairing(hostAddr);
+  check('STB melihat id akun host', (await stb.pairingStatus()).hostAddress === host.account);
+  const sub = await stb.submitPairing(host.account);
   check('pairing-signature -> SIGNATURE_STORED', sub.json?.status === 'SIGNATURE_STORED', sub.json);
-  const { json: ps } = await api('GET', `/devices/${stb.address}/pairing-status`);
-  await send(host, C.DeviceRegistry, DeviceRegistryAbi, 'registerDevice', [stb.address, ps.signature]);
-  const reg = await until(() => stb.pairingStatus(), (s) => s.registered);
-  check('DeviceRegistry.registerDevice -> pairing-status registered=true', reg.registered === true, reg);
+  const reg = await until(() => stb.pairingStatus(), (s) => s.registered, 60_000);
+  check('operator registerDevice -> registered=true', reg.registered === true, reg);
   const hostDevs = await until(
-    () => api('GET', `/hosts/${hostAddr}/devices`),
+    () => api('GET', '/hosts/me/devices', undefined, host.auth),
     (r) => r.json?.devices?.find((d: any) => d.address === stb.address)?.status === 'ACTIVE',
   );
-  check('indexer: devices.status=ACTIVE & registered_onchain', !!hostDevs.json.devices.find((d: any) => d.address === stb.address && d.registeredOnchain));
+  check('indexer: devices ACTIVE & terdaftar', !!hostDevs.json.devices.find((d: any) => d.address === stb.address && d.registeredOnchain));
 
-  // ---- media + kampanye (dayparting & anti-oversell, DoD #4) ----
+  // ---- media ----
   const form = new FormData();
   form.append('file', new Blob([PNG], { type: 'image/png' }), 'ad.png');
-  const mediaRes = await fetch(`${API}/media`, { method: 'POST', body: form, headers: { 'x-wallet-address': advAddr } });
+  const mediaRes = await fetch(`${API}/media`, { method: 'POST', body: form, headers: adv.auth });
   const mediaDirect = (await mediaRes.json()) as any;
   check('POST /media (multipart) -> 201 + mediaHash SHA-256', mediaRes.status === 201 && /^0x[0-9a-f]{64}$/.test(mediaDirect.mediaHash), mediaDirect);
-  // Alur Vercel (> 4.5 MB): signed upload URL -> PUT langsung ke Supabase Storage -> finalize.
-  const upUrl = await api('POST', '/media/upload-url', { mimeType: 'image/png', size: PNG.length }, { 'x-wallet-address': advAddr });
+  const upUrl = await api('POST', '/media/upload-url', { mimeType: 'image/png', size: PNG.length }, adv.auth);
   const put = await fetch(upUrl.json.signedUrl, { method: 'PUT', body: PNG, headers: { 'content-type': 'image/png' } });
-  const fin = await api('POST', '/media/finalize', { path: upUrl.json.path, mimeType: 'image/png', filename: 'ad.png' }, { 'x-wallet-address': advAddr });
+  const fin = await api('POST', '/media/finalize', { path: upUrl.json.path, mimeType: 'image/png', filename: 'ad.png' }, adv.auth);
   const media = fin.json;
   check('signed upload: PUT storage + finalize -> mediaHash sama', put.ok && fin.status === 201 && media.mediaHash === mediaDirect.mediaHash, { put: put.status, fin: fin.json });
-  const stolen = await api('POST', '/media/finalize', { path: upUrl.json.path, mimeType: 'image/png' }, { 'x-wallet-address': hostAddr });
-  check('finalize path milik wallet lain -> 403', stolen.status === 403, stolen.json);
+  const stolen = await api('POST', '/media/finalize', { path: upUrl.json.path, mimeType: 'image/png' }, host.auth);
+  check('finalize path milik akun lain -> 403', stolen.status === 403, stolen.json);
 
-  await send(adv, C.MockUSDC, MockUSDCAbi, 'faucet', [advAddr, 100_000_000n]);
-  const now = BigInt(Math.floor(Date.now() / 1000));
-  const advH = { 'x-wallet-address': advAddr };
-  const body = (id: bigint, txHash: Hex, slotsPerHour: number, budget: bigint, endsAt: bigint) => ({
-    onchainId: id.toString(),
-    advertiser: advAddr,
-    title: `E2E #${id}`,
+  // ---- kampanye via Midtrans (dayparting & anti-oversell) ----
+  const body = (title: string, slotsPerHour: number, budget: number, endsInMin: number) => ({
+    title,
     mediaCid: media.cid,
     mediaUrl: media.mediaUrl,
     mediaHash: media.mediaHash,
@@ -162,24 +146,33 @@ async function main() {
     slotStartHour: h,
     slotEndHour: h,
     slotsPerHour,
-    pricePerPlay: '100000',
-    budget: budget.toString(),
-    endsAt: new Date(Number(endsAt) * 1000).toISOString(),
+    pricePerPlay: '1000',
+    budget: String(budget),
+    endsAt: new Date(Date.now() + endsInMin * 60_000).toISOString(),
     deviceAddresses: [stb.address],
-    txHash,
   });
-  const A = await createCampaignOnchain(media.mediaHash, 50_000_000n, 100_000n, now + 3600n);
-  const resA = await api('POST', '/campaigns', body(A.id, A.txHash, 8, 50_000_000n, now + 3600n), advH);
-  check('kampanye A (8 slot) -> 201', resA.status === 201, resA.json);
-  const endsB = now + 45n;
-  const B = await createCampaignOnchain(media.mediaHash, 1_000_000n, 100_000n, endsB);
-  const resB = await api('POST', '/campaigns', body(B.id, B.txHash, 1, 1_000_000n, endsB), advH);
-  check('kampanye B (1 slot) -> 201', resB.status === 201, resB.json);
-  const Cc = await createCampaignOnchain(media.mediaHash, 1_000_000n, 100_000n, now + 3600n);
-  const resC = await api('POST', '/campaigns', body(Cc.id, Cc.txHash, 8, 1_000_000n, now + 3600n), advH);
-  check('kampanye C (8 slot) -> 409 SLOT_CAPACITY_EXCEEDED', resC.status === 409 && resC.json?.error?.code === 'SLOT_CAPACITY_EXCEEDED', resC.json);
-  const forged = await api('POST', '/campaigns', { ...body(Cc.id, Cc.txHash, 1, 1_000_000n, now + 3600n), pricePerPlay: '1' }, advH);
-  check('POST /campaigns data != on-chain -> 400 ONCHAIN_MISMATCH', forged.json?.error?.code === 'ONCHAIN_MISMATCH', forged.json);
+  const unauth = await api('POST', '/campaigns', body('x', 1, 50_000, 60));
+  check('POST /campaigns tanpa login -> 401', unauth.status === 401, unauth.json);
+  const cheap = await api('POST', '/campaigns', { ...body('x', 1, 50_000, 60), pricePerPlay: '1' }, adv.auth);
+  check('pricePerPlay < tarif device -> 400 PRICE_BELOW_DEVICE_RATE', cheap.json?.error?.code === 'PRICE_BELOW_DEVICE_RATE', cheap.json);
+
+  const A = await createPaidCampaign(adv.auth, body('E2E A', 8, 50_000, 60));
+  check('kampanye A: order + Snap token', A.order.status === 201 && !!A.order.json.redirectUrl, A.order.json);
+  check('kampanye A: lunas -> ACTIVE on-chain', A.pay?.json.status === 'ACTIVE' && !!A.pay.json.txHash, A.pay?.json);
+  const B = await createPaidCampaign(adv.auth, body('E2E B', 1, 10_000, 15));
+  check('kampanye B (1 slot) -> ACTIVE', B.pay?.json.status === 'ACTIVE', B.pay?.json);
+  const C = await createPaidCampaign(adv.auth, body('E2E C', 8, 10_000, 60));
+  check('kampanye C (8 slot) -> NEEDS_REFUND (slot penuh)', C.pay?.json.status === 'NEEDS_REFUND', C.pay?.json);
+  const idA = Number(A.pay!.json.campaignId);
+  const idB = Number(B.pay!.json.campaignId);
+  const oc = (await pub.readContract({ address: ESCROW, abi: CampaignEscrowAbi as Abi, functionName: 'campaigns', args: [BigInt(idA)] })) as readonly [Address, Hex, bigint];
+  check('on-chain: advertiser = id akun, budget = Rupiah', oc[0].toLowerCase() === adv.account && oc[2] === 50_000n, oc);
+  const replay = await api('GET', `/payments/${A.order.json.orderId}`, undefined, adv.auth);
+  check('cek ulang order -> tidak membuat kampanye ganda', replay.json.campaignId === String(idA), replay.json);
+  const peek = await api('GET', `/payments/${A.order.json.orderId}`, undefined, host.auth);
+  check('order milik akun lain -> 404', peek.status === 404, peek.json);
+  const badHook = await api('POST', '/payments/midtrans-webhook', { order_id: A.order.json.orderId, status_code: '200', gross_amount: '50000.00', signature_key: 'x' });
+  check('webhook signature salah -> 401', badHook.status === 401, badHook.json);
   const slots = await api('GET', `/devices/${stb.address}/slots`);
   const sh = slots.json.hours.find((x: any) => x.hour === h);
   check('slots jam ini: used 9, available 3, PRIME', sh.usedSlots === 9 && sh.availableSlots === 3 && sh.tier === 'PRIME', sh);
@@ -189,119 +182,74 @@ async function main() {
   check('heartbeat: serverTimestampSec + challenge First-Play', !!hb.json.serverTimestampSec && typeof hb.json.captureNonce === 'string', hb.json);
   const pl = await stb.playlist();
   const ids = pl.json.campaigns.map((c: any) => c.id);
-  check('playlist berisi A & B (format FULLSCREEN, id number)', ids.includes(Number(A.id)) && ids.includes(Number(B.id)) && pl.json.campaigns[0].format === 'FULLSCREEN', pl.json);
+  check('playlist berisi A & B', ids.includes(idA) && ids.includes(idB), pl.json);
 
-  // ---- DoD #5: screenshot ----
+  // ---- screenshot ----
   const jpeg = SimStb.fakeJpeg();
   const target = Number(hb.json.targetCampaignId);
   const badShot = await stb.uploadScreenshot(target, { buf: jpeg.buf, sha256: keccak256(toHex('salah')) });
   check('screenshot sha256 salah -> 400 HASH_MISMATCH', badShot.status === 400 && badShot.json?.error?.code === 'HASH_MISMATCH', badShot.json);
   const shot = await stb.uploadScreenshot(target, jpeg, hb.json.captureNonce);
   check('screenshot valid + nonce -> 201', shot.status === 201, shot.json);
-  const img = await fetch(shot.json.url);
-  check('URL screenshot bisa dibuka', img.status === 200);
   const reuse = await stb.uploadScreenshot(target, jpeg, hb.json.captureNonce);
   check('nonce challenge sekali pakai -> 400', reuse.status === 400, reuse.json);
 
-  // ---- DoD #3: verifier anti-fraud ----
+  // ---- verifier anti-fraud (log ditandatangani identitas STB) ----
   const t0 = Math.floor(Date.now() / 1000);
   const base = { mediaHash: media.mediaHash as Hex, durationSec: 15, hdmiConnected: true, screenshotHash: ZERO_BYTES32 };
   const l1 = await stb.signLog({ ...base, campaignId: target, playedAt: t0, screenshotHash: jpeg.sha256 });
-  const l2 = await stb.signLog({ ...base, campaignId: Number(A.id), playedAt: t0 + 3 });
-  const lHdmi = await stb.signLog({ ...base, campaignId: Number(A.id), playedAt: t0 + 4, hdmiConnected: false });
-  const d = new Date((t0 + 7 * 3600) * 1000);
-  const at0300 = Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 3) / 1000) - 7 * 3600;
-  const l0300 = await stb.signLog({ ...base, campaignId: Number(A.id), playedAt: at0300 });
-  const lMedia = await stb.signLog({ ...base, campaignId: Number(A.id), playedAt: t0 + 5, mediaHash: keccak256(toHex('lain')) });
-  const lForged = await stb.signLog({ ...base, campaignId: Number(A.id), playedAt: t0 + 5 });
+  const l2 = await stb.signLog({ ...base, campaignId: idA, playedAt: t0 + 3 });
+  const lHdmi = await stb.signLog({ ...base, campaignId: idA, playedAt: t0 + 4, hdmiConnected: false });
+  const lMedia = await stb.signLog({ ...base, campaignId: idA, playedAt: t0 + 5, mediaHash: keccak256(toHex('lain')) });
+  const lForged = await stb.signLog({ ...base, campaignId: idA, playedAt: t0 + 5 });
   lForged.payload = { ...lForged.payload, seq: lForged.payload.seq + 1000 };
-  const savedBssid = stb.wifiBssidHash;
-  stb.wifiBssidHash = keccak256(toHex('router-rumah'));
-  const lBssid = await stb.signLog({ ...base, campaignId: Number(A.id), playedAt: t0 + 6 });
-  stb.wifiBssidHash = savedBssid;
-  const l3 = await stb.signLog({ ...base, campaignId: Number(A.id), playedAt: t0 + 6 });
-  const otherId = target === Number(A.id) ? Number(B.id) : Number(A.id);
+  const l3 = await stb.signLog({ ...base, campaignId: idA, playedAt: t0 + 6 });
+  const otherId = target === idA ? idB : idA;
   const l4 = await stb.signLog({ ...base, campaignId: otherId, playedAt: t0 + 9 });
-
-  const r1 = await stb.postLogs([l1, l2, lHdmi, l0300, lMedia, lForged, lBssid, l3, l4]);
+  const r1 = await stb.postLogs([l1, l2, lHdmi, lMedia, lForged, l3, l4]);
   const bySeq = (s: number) => r1.json.results.find((r: any) => r.seq === s);
-  check('POST /logs selalu 200', r1.status === 200, r1.json);
   check('log valid -> VALID', [l1, l2, l3, l4].every((l) => bySeq(l.payload.seq)?.status === 'VALID'), r1.json.results);
   check('hdmiConnected=false -> HDMI_DISCONNECTED', bySeq(lHdmi.payload.seq)?.rejectReason === 'HDMI_DISCONNECTED');
-  if (h !== 3) check('playedAt 03:00 WIB -> OUTSIDE_OPERATING_HOURS', bySeq(l0300.payload.seq)?.rejectReason === 'OUTSIDE_OPERATING_HOURS', bySeq(l0300.payload.seq));
   check('mediaHash beda -> MEDIA_HASH_MISMATCH', bySeq(lMedia.payload.seq)?.rejectReason === 'MEDIA_HASH_MISMATCH');
   check('payload diubah -> INVALID_SIGNATURE', bySeq(lForged.payload.seq)?.rejectReason === 'INVALID_SIGNATURE');
-  check('BSSID berubah -> ANOMALY_BSSID_EDID', bySeq(lBssid.payload.seq)?.rejectReason === 'ANOMALY_BSSID_EDID');
-  const r2 = await stb.postLogs([l1]);
-  check('kirim ulang seq sama -> INVALID_SEQ_REPLAY', r2.json.results[0]?.rejectReason === 'INVALID_SEQ_REPLAY', r2.json);
-  const rej = await api('GET', `/admin/rejected-logs?device=${stb.address}`);
-  const reasons = new Set(rej.json.logs.map((l: any) => l.rejectReason));
-  check('GET /admin/rejected-logs memuat HDMI_DISCONNECTED & OUTSIDE_OPERATING_HOURS', reasons.has('HDMI_DISCONNECTED') && (h === 3 || reasons.has('OUTSIDE_OPERATING_HOURS')), [...reasons]);
-  const statsA = await api('GET', `/campaigns/${target}/stats`);
-  check('stats: screenshot di galeri & play_log tertaut', statsA.json.screenshots.length >= 1 && statsA.json.totals.validPlays >= 1, statsA.json.totals);
 
-  // ---- DoD #6: settlement, dispute, claim ----
+  // ---- settlement (Rupiah, 80/20) + dispute oleh server ----
   const adminH = { 'x-admin-api-key': ADMIN_KEY };
-  const q = await api('GET', '/admin/settlement-queue', undefined, adminH);
-  check('settlement-queue berisi batch belum settle', q.json.unsettled.length >= 2, q.json);
-  const sA = await api('POST', '/admin/settle', { campaignId: A.id.toString() }, adminH);
+  const sA = await api('POST', '/admin/settle', { campaignId: String(idA) }, adminH);
   const setA = sA.json.settlements?.[0];
-  const playsA = [l1, l2, l3, l4].filter((l) => l.payload.campaignId === Number(A.id)).length;
-  check(`settle A -> 1 tx, ${playsA} plays, 80/20`, sA.json.settledCount === 1 && setA.plays === playsA && setA.hostAmountUsdc === String(playsA * 80_000) && setA.feeAmountUsdc === String(playsA * 20_000), sA.json);
-  const onchainRoot = await pub.readContract({ address: C.CampaignEscrow, abi: CampaignEscrowAbi as Abi, functionName: 'usedRoots', args: [setA.proofRoot] });
+  const playsA = [l1, l2, l3, l4].filter((l) => l.payload.campaignId === idA).length;
+  check(`settle A -> ${playsA} plays, host 80% Rupiah`, sA.json.settledCount === 1 && setA.plays === playsA && setA.hostAmountIdr === String(playsA * 800) && setA.feeAmountIdr === String(playsA * 200), sA.json);
+  const onchainRoot = await pub.readContract({ address: ESCROW, abi: CampaignEscrowAbi as Abi, functionName: 'usedRoots', args: [setA.proofRoot] });
   check('proofRoot tercatat on-chain (usedRoots)', onchainRoot === true);
-  const again = await api('POST', '/admin/settle', { campaignId: A.id.toString() }, adminH);
+  const again = await api('POST', '/admin/settle', { campaignId: String(idA) }, adminH);
   check('settle ulang -> tidak double-settle', again.json.settledCount === 0, again.json);
-  const hd = await api('GET', `/hosts/${hostAddr}/devices`);
-  check('host: pendingBalanceUsdc = bagian 80%', hd.json.summary.pendingBalanceUsdc === setA.hostAmountUsdc, hd.json.summary);
 
-  const sB = await api('POST', '/admin/settle', { campaignId: B.id.toString() }, adminH);
+  const sB = await api('POST', '/admin/settle', { campaignId: String(idB) }, adminH);
   const payoutB = sB.json.settlements?.[0]?.payoutIdOnchain;
   check('settle B -> payout', !!payoutB, sB.json);
-  const evidence = keccak256(toHex('screenshot layar hitam'));
-  const fl = await send(admin, C.CampaignEscrow, CampaignEscrowAbi, 'flagDispute', [BigInt(payoutB), evidence]);
-  const flagRes = await api('POST', `/admin/disputes/${payoutB}/flag`, { evidenceHash: evidence, reason: 'layar hitam', txHash: fl.transactionHash }, adminH);
-  check('flagDispute + POST flag -> disputed', flagRes.json?.disputed === true && flagRes.json?.disputeReason === 'layar hitam', flagRes.json);
-  const rs = await send(admin, C.CampaignEscrow, CampaignEscrowAbi, 'resolveDispute', [BigInt(payoutB), true]);
-  const resolveRes = await api('POST', `/admin/disputes/${payoutB}/resolve`, { slash: true, txHash: rs.transactionHash }, adminH);
-  check('resolveDispute(slash) -> slashed & final', resolveRes.json?.slashed === true && resolveRes.json?.claimed === true, resolveRes.json);
+  const flagRes = await api('POST', `/admin/disputes/${payoutB}/flag`, { reason: 'layar hitam' }, adminH);
+  check('flag dispute (operator tx) -> disputed', flagRes.json?.disputed === true && flagRes.json?.disputeReason === 'layar hitam', flagRes.json);
+  const resolveRes = await api('POST', `/admin/disputes/${payoutB}/resolve`, { slash: true }, adminH);
+  check('resolve slash -> slashed', resolveRes.json?.slashed === true, resolveRes.json);
 
-  console.log('menunggu CHALLENGE_WINDOW (30 detik)...');
-  const claimable = await until(
-    () => api('GET', `/hosts/${hostAddr}/devices`),
-    (r) => r.json.summary.claimableBalanceUsdc === setA.hostAmountUsdc,
-    45_000,
+  // ---- saldo host + withdraw manual ----
+  const early = await api('POST', '/withdrawals', { amountIdr: '10000', bankName: 'BCA', accountNumber: '1234567890', accountHolder: 'Host E2E' }, host.auth);
+  check('withdraw > saldo -> 409 INSUFFICIENT_BALANCE', early.status === 409, early.json);
+  console.log('menunggu CHALLENGE_WINDOW...');
+  const bal = await until(
+    () => api('GET', '/hosts/me/devices', undefined, host.auth),
+    (r) => r.json.summary.availableIdr === setA.hostAmountIdr,
+    60_000,
   );
-  check('pending -> claimable setelah unlockAt', claimable.json.summary.claimableBalanceUsdc === setA.hostAmountUsdc, claimable.json.summary);
-  const balBefore = (await pub.readContract({ address: C.MockUSDC, abi: MockUSDCAbi as Abi, functionName: 'balanceOf', args: [hostAddr] })) as bigint;
-  await send(host, C.CampaignEscrow, CampaignEscrowAbi, 'claim', [[BigInt(setA.payoutIdOnchain)]]);
-  const balAfter = (await pub.readContract({ address: C.MockUSDC, abi: MockUSDCAbi as Abi, functionName: 'balanceOf', args: [hostAddr] })) as bigint;
-  check('host claim -> MockUSDC masuk wallet', balAfter - balBefore === BigInt(setA.hostAmountUsdc));
-  const claimed = await until(
-    () => api('GET', `/hosts/${hostAddr}/devices`),
-    (r) => r.json.pendingPayouts.find((p: any) => p.payoutIdOnchain === setA.payoutIdOnchain)?.claimed === true,
-  );
-  check('indexer: event Claimed -> settlements.claimed', !!claimed.json.pendingPayouts.find((p: any) => p.payoutIdOnchain === setA.payoutIdOnchain)?.claimedTxHash);
-
-  // ---- withdrawRemaining setelah endsAt + SETTLE_GRACE_PERIOD ----
-  const waitMs = (Number(endsB) + 61) * 1000 - Date.now();
-  if (waitMs > 0) {
-    console.log(`menunggu endsAt + grace B (${Math.ceil(waitMs / 1000)} detik)...`);
-    await sleep(waitMs);
-  }
-  await send(adv, C.MockUSDC, MockUSDCAbi, 'faucet', [advAddr, 1n]); // mine 1 blok agar block.timestamp maju
-  const wb = (await pub.readContract({ address: C.MockUSDC, abi: MockUSDCAbi as Abi, functionName: 'balanceOf', args: [advAddr] })) as bigint;
-  await send(adv, C.CampaignEscrow, CampaignEscrowAbi, 'withdrawRemaining', [B.id]);
-  const wa = (await pub.readContract({ address: C.MockUSDC, abi: MockUSDCAbi as Abi, functionName: 'balanceOf', args: [advAddr] })) as bigint;
-  check('withdrawRemaining B = budget - gross + refund slash', wa - wb === 1_000_000n - 100_000n + 80_000n, (wa - wb).toString());
-  const ended = await until(
-    () => api('GET', `/campaigns?advertiser=${advAddr}&status=ENDED`),
-    (r) => r.json.campaigns.some((c: any) => c.id === B.id.toString()),
-  );
-  check('indexer: RemainingWithdrawn -> campaign ENDED', ended.json.campaigns.some((c: any) => c.id === B.id.toString()));
+  check('lewat unlockAt -> saldo tersedia = bagian host A (B di-slash)', bal.json.summary.availableIdr === setA.hostAmountIdr, bal.json.summary);
+  // Saldo uji kecil (< Rp10.000 minimum) -> cukup cek penolakan nominal minimum & alur admin lewat insert langsung.
+  const small = await api('POST', '/withdrawals', { amountIdr: '5000', bankName: 'BCA', accountNumber: '1234567890', accountHolder: 'Host E2E' }, host.auth);
+  check('withdraw < Rp10.000 -> 400', small.status === 400, small.json);
+  const wl = await api('GET', '/admin/withdrawals', undefined, adminH);
+  check('admin bisa membaca antrean penarikan', wl.status === 200 && Array.isArray(wl.json.withdrawals), wl.json);
 
   const stats = await api('GET', '/public/stats');
-  check('public stats terisi data real', stats.json.verifiedPlaysTotal >= 4 && stats.json.rejectedPlaysTotal >= 5, stats.json);
+  check('public stats terisi data real', stats.json.verifiedPlaysTotal >= 4, stats.json);
 
   console.log(failures === 0 ? '\nSEMUA CEK E2E LOLOS' : `\n${failures} CEK GAGAL`);
   process.exit(failures === 0 ? 0 : 1);

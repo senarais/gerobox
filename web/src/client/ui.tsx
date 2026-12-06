@@ -1,16 +1,19 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { Hex } from 'viem';
-import { errMsg, txUrl, type Wallet } from './lib/chain';
+import { signInWithGoogle } from './lib/auth';
+import { errMsg, txUrl } from './lib/chain';
 import { short } from './lib/format';
 
-// ---- Wallet context ----
-export const WalletCtx = createContext<{ wallet: Wallet | null; setWallet: (w: Wallet | null) => void }>({
-  wallet: null,
-  setWallet: () => {},
-});
-export const useWallet = () => useContext(WalletCtx);
+// ---- Sesi login Google ----
+export interface User {
+  email: string;
+  /** Id akun berformat address (tanpa wallet); dipakai backend sebagai host/advertiser. */
+  account: string;
+  isAdmin: boolean;
+}
+export const UserCtx = createContext<{ user: User | null; ready: boolean }>({ user: null, ready: false });
+export const useUser = () => useContext(UserCtx);
 
 // ---- Data loading dengan 3 state wajib (loading / empty / error) ----
 export interface AsyncState<T> {
@@ -75,23 +78,23 @@ export function useNow(ms = 1000) {
   return now;
 }
 
-// ---- Tombol aksi (tx / API) dengan status jelas ----
+// ---- Tombol aksi (API) dengan status jelas ----
 export function ActionButton(p: {
   label: string;
-  run: (onSent: (h: Hex) => void) => Promise<unknown>;
+  run: () => Promise<unknown>;
   className?: string;
   disabled?: boolean;
   onDone?: (r: unknown) => void;
   confirm?: string;
 }) {
-  const [phase, setPhase] = useState<'idle' | 'wallet' | 'chain' | 'done' | 'err'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'busy' | 'done' | 'err'>('idle');
   const [msg, setMsg] = useState('');
   const go = async () => {
     if (p.confirm && !window.confirm(p.confirm)) return;
-    setPhase('wallet');
+    setPhase('busy');
     setMsg('');
     try {
-      const r = await p.run(() => setPhase('chain'));
+      const r = await p.run();
       setPhase('done');
       p.onDone?.(r);
     } catch (e) {
@@ -99,11 +102,11 @@ export function ActionButton(p: {
       setMsg(errMsg(e));
     }
   };
-  const busy = phase === 'wallet' || phase === 'chain';
+  const busy = phase === 'busy';
   return (
     <span className="stack" style={{ display: 'inline-block' }}>
       <button className={`btn ${p.className ?? ''}`} disabled={p.disabled || busy} onClick={go}>
-        {phase === 'wallet' ? 'Menunggu Konfirmasi...' : phase === 'chain' ? 'Memproses di Chain...' : p.label}
+        {busy ? 'Memproses...' : p.label}
       </button>
       {phase === 'err' && <div className="alert">{msg}</div>}
     </span>
@@ -126,8 +129,8 @@ export function Tx({ hash }: { hash?: string | null }) {
   const url = txUrl(hash);
   if (!hash) return <span>-</span>;
   return url ? (
-    <a className="mono" href={url} target="_blank" rel="noreferrer">
-      {short(hash, 6)} ↗
+    <a href={url} target="_blank" rel="noreferrer" title={hash}>
+      lihat ↗
     </a>
   ) : (
     <Hash v={hash} />
@@ -138,8 +141,17 @@ export function Badge({ kind, children }: { kind: 'ok' | 'warn' | 'err' | 'info'
   return <span className={`badge ${kind}`}>{children}</span>;
 }
 
-export function NeedWallet({ children }: { children: (w: Wallet) => ReactNode }) {
-  const { wallet } = useWallet();
-  if (!wallet) return <div className="state">Hubungkan wallet dulu (tombol di kanan atas).</div>;
-  return <>{children(wallet)}</>;
+export function NeedUser({ children }: { children: (u: User) => ReactNode }) {
+  const { user, ready } = useUser();
+  if (!ready) return <div className="skeleton" aria-busy="true" />;
+  if (!user)
+    return (
+      <div className="state">
+        <p>Masuk dulu untuk melanjutkan.</p>
+        <button className="btn black" onClick={() => signInWithGoogle()}>
+          Masuk dengan Google
+        </button>
+      </div>
+    );
+  return <>{children(user)}</>;
 }

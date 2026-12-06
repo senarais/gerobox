@@ -6,8 +6,8 @@ import { env, tuning } from '../env';
 import { ZERO_BYTES32 } from '../http';
 import { recordSettlement } from './settler';
 
-const CHUNK = 2_000n; // batas aman range eth_getLogs RPC publik
-const MAX_CHUNKS_PER_RUN = 10; // batasi durasi per invocation serverless; sisanya lanjut di panggilan berikut
+const CHUNK = 200n; // sepolia.base.org menolak eth_getLogs > 200 blok (HTTP 413)
+const MAX_CHUNKS_PER_RUN = 50; // ~10k blok per invocation; sisanya lanjut di panggilan berikut
 
 type Ev = { eventName: string; args: Record<string, unknown>; transactionHash: Hex };
 const lc = (a: unknown) => String(a).toLowerCase();
@@ -94,14 +94,6 @@ async function handleEscrow(ev: Ev) {
       );
       break;
     }
-    case 'Claimed':
-      must(
-        await db()
-          .from('settlements')
-          .update({ claimed: true, claimed_tx_hash: ev.transactionHash })
-          .eq('payout_id_onchain', num(a.payoutId as bigint)),
-      );
-      break;
     case 'DisputeFlagged':
       must(
         await db()
@@ -111,16 +103,13 @@ async function handleEscrow(ev: Ev) {
       );
       break;
     case 'DisputeResolved':
-      // slashed: final & tidak bisa diklaim (cocok state on-chain); tidak: kembali claimable setelah unlockAt.
+      // slashed: final, keluar dari saldo host; tidak: kembali masuk saldo setelah unlockAt.
       must(
         await db()
           .from('settlements')
           .update(a.slashed ? { slashed: true, disputed: true, claimed: true } : { slashed: false, disputed: false })
           .eq('payout_id_onchain', num(a.payoutId as bigint)),
       );
-      break;
-    case 'RemainingWithdrawn':
-      must(await db().from('campaigns').update({ status: 'ENDED' }).eq('id', num(a.campaignId as bigint)));
       break;
   }
 }

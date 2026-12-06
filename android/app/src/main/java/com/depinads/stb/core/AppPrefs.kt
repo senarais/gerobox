@@ -77,7 +77,7 @@ class AppPrefs(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "depinads_stb_prefs"
-        private const val DEFAULT_BACKEND_URL = "http://192.168.100.1:3001/api"
+        private const val DEFAULT_BACKEND_URL = "https://gerobox-web.vercel.app/api"
         private const val DEFAULT_REGISTRY_ADDRESS = "0x0000000000000000000000000000000000000000"
 
         const val MODE_DEDICATED = "DEDICATED"

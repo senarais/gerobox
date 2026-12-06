@@ -14,8 +14,8 @@ export interface SettlementResult {
   campaignId: string;
   deviceAddress: string;
   plays: number;
-  hostAmountUsdc: string;
-  feeAmountUsdc: string;
+  hostAmountIdr: string;
+  feeAmountIdr: string;
   proofRoot: string;
   unlockAt: string;
   txHash: string;
@@ -38,8 +38,8 @@ const toResult = (s: RecordedSettlement): SettlementResult => ({
   campaignId: s.campaign_id,
   deviceAddress: s.device_address,
   plays: s.plays,
-  hostAmountUsdc: s.host_amount,
-  feeAmountUsdc: s.fee_amount,
+  hostAmountIdr: s.host_amount,
+  feeAmountIdr: s.fee_amount,
   proofRoot: s.proof_root,
   unlockAt: new Date(s.unlock_at).toISOString(),
   txHash: s.tx_hash,

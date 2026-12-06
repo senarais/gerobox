@@ -1,14 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { keccak256, toHex, type Hex } from 'viem';
 import { api, getAdminKey, setAdminKey } from '../lib/api';
-import { contracts, DEMO_MODE, read, write, type Wallet } from '../lib/chain';
-import { fmtTime, short, usdc } from '../lib/format';
-import { ActionButton, Async, Badge, Hash, Tx, useAsync, useNow, useWallet } from '../ui';
+import { DEMO_MODE } from '../lib/chain';
+import { fmtTime, idr, short } from '../lib/format';
+import { ActionButton, Async, Badge, Hash, Tx, useAsync, useNow, useUser } from '../ui';
+import { PAY_STATUS } from './Advertiser';
 
 const REASONS = ['HDMI_DISCONNECTED', 'OUTSIDE_OPERATING_HOURS', 'OUTSIDE_CAMPAIGN_SLOT', 'INVALID_SIGNATURE', 'DEVICE_INACTIVE', 'MEDIA_HASH_MISMATCH', 'INVALID_SEQ_REPLAY', 'RATE_LIMIT_EXCEEDED', 'ANOMALY_BSSID_EDID'];
-const ADMIN_ROLE = keccak256(toHex('ADMIN_ROLE'));
 
 interface Payout {
   payoutIdOnchain: string;
@@ -16,18 +15,17 @@ interface Payout {
   deviceAddress: string;
   hostAddress: string;
   plays: number;
-  hostAmountUsdc: string;
+  hostAmountIdr: string;
   proofRoot: string;
   unlockAt: string;
   disputed: boolean;
   slashed: boolean;
-  claimed: boolean;
   disputeReason: string | null;
   txHash: string;
 }
 
 export default function Admin() {
-  const { wallet } = useWallet();
+  const { user } = useUser();
   const [key, setKey] = useState('');
   const [hasKey, setHasKey] = useState(false);
   // Baca key setelah mount (sessionStorage tidak ada saat SSR; hindari hydration mismatch).
@@ -37,36 +35,36 @@ export default function Admin() {
     setHasKey(!!k);
   }, []);
   const [tab, setTab] = useState(1);
-  const role = useAsync(
-    () => (wallet ? read<boolean>(contracts.escrow, 'hasRole', [ADMIN_ROLE, wallet.address]) : Promise.resolve(false)),
-    [wallet?.address],
-  );
-  const isAdmin = !!role.data && !!wallet;
+  // Semua aksi admin dijalankan server (operator); cukup login Google admin atau API key.
+  const allowed = !!user?.isAdmin || hasKey;
+  const locked = <div className="state">Masuk dengan akun Google admin (ADMIN_EMAILS) atau isi Admin API Key.</div>;
 
   return (
     <div className="stack">
       <h1>Panel Admin</h1>
       <div className="card row">
         <div className="field" style={{ flex: 1 }}>
-          <label htmlFor="k">Admin API Key (x-admin-api-key)</label>
+          <label htmlFor="k">Admin API Key (opsional, x-admin-api-key)</label>
           <input id="k" type="password" className="mono" value={key} onChange={(e) => setKey(e.target.value)} />
         </div>
         <button className="btn" onClick={() => {
           setAdminKey(key);
           setHasKey(!!key);
         }}>Simpan Key</button>
-        <Badge kind={isAdmin ? 'ok' : 'err'}>{wallet ? (isAdmin ? 'Wallet punya ADMIN_ROLE' : `${short(wallet.address)} tanpa ADMIN_ROLE`) : 'Wallet belum terhubung'}</Badge>
+        <Badge kind={allowed ? 'ok' : 'err'}>{user?.isAdmin ? `Admin: ${user.email}` : hasKey ? 'Akses via API key' : 'Bukan admin'}</Badge>
       </div>
-      {!isAdmin && <div className="alert">Aksi on-chain (dispute, moderasi) butuh wallet ber-ADMIN_ROLE. {DEMO_MODE && 'Tabel log ditolak tetap terbuka read-only (DEMO_MODE).'}</div>}
+      {!allowed && DEMO_MODE && <div className="alert">Tabel log ditolak tetap terbuka read-only (DEMO_MODE).</div>}
       <div className="steps">
-        {['1. Log Ditolak Live', '2. Settle Queue', '3. Dispute', '4. Moderasi'].map((t, i) => (
+        {['1. Log Ditolak Live', '2. Settle Queue', '3. Dispute', '4. Moderasi', '5. Penarikan', '6. Pembayaran'].map((t, i) => (
           <button key={t} className={`btn sm ${tab === i + 1 ? 'black' : 'white'}`} onClick={() => setTab(i + 1)}>{t}</button>
         ))}
       </div>
       {tab === 1 && <RejectedLogs />}
-      {tab === 2 && (hasKey ? <SettleQueue /> : <div className="state">Isi Admin API Key dulu.</div>)}
-      {tab === 3 && (hasKey ? <Disputes wallet={isAdmin ? wallet : null} /> : <div className="state">Isi Admin API Key dulu.</div>)}
-      {tab === 4 && <Moderation wallet={isAdmin ? wallet : null} hasKey={hasKey} />}
+      {tab === 2 && (allowed ? <SettleQueue /> : locked)}
+      {tab === 3 && (allowed ? <Disputes /> : locked)}
+      {tab === 4 && (allowed ? <Moderation /> : locked)}
+      {tab === 5 && (allowed ? <Withdrawals /> : locked)}
+      {tab === 6 && (allowed ? <Payments /> : locked)}
     </div>
   );
 }
@@ -110,7 +108,7 @@ function RejectedLogs() {
 }
 
 function SettleQueue() {
-  const s = useAsync(() => api<{ unsettled: { campaignId: string; deviceAddress: string; venueName: string; unsettledPlays: number; estimatedGrossUsdc: string }[] }>('/admin/settlement-queue', { admin: true }), [], 5000);
+  const s = useAsync(() => api<{ unsettled: { campaignId: string; deviceAddress: string; venueName: string; unsettledPlays: number; estimatedGrossIdr: string }[] }>('/admin/settlement-queue', { admin: true }), [], 5000);
   const [result, setResult] = useState<any>(null);
   const settle = (body: object) => api('/admin/settle', { admin: true, body });
   const done = (r: unknown) => { setResult(r); s.reload(); };
@@ -127,7 +125,7 @@ function SettleQueue() {
             <tbody>{d.unsettled.map((u) => (
               <tr key={`${u.campaignId}-${u.deviceAddress}`}>
                 <td className="mono">#{u.campaignId}</td><td>{u.venueName}<br /><span className="mono muted">{short(u.deviceAddress)}</span></td>
-                <td className="mono">{u.unsettledPlays}</td><td className="mono">{usdc(u.estimatedGrossUsdc)} USDC</td>
+                <td className="mono">{u.unsettledPlays}</td><td className="mono">{idr(u.estimatedGrossIdr)}</td>
                 <td><ActionButton className="sm" label="Settle Sekarang (Demo)" run={() => settle({ campaignId: u.campaignId, deviceAddress: u.deviceAddress })} onDone={done} /></td>
               </tr>))}</tbody>
           </table>
@@ -138,7 +136,7 @@ function SettleQueue() {
           <b>{result.settledCount} batch di-settle</b>
           {result.settlements.map((x: any) => (
             <div key={x.payoutIdOnchain} className="mono">
-              payout #{x.payoutIdOnchain} · {x.plays} tayang · host {usdc(x.hostAmountUsdc)} · fee {usdc(x.feeAmountUsdc)} · unlock {fmtTime(x.unlockAt)} · root <Hash v={x.proofRoot} /> · <Tx hash={x.txHash} />
+              payout #{x.payoutIdOnchain} · {x.plays} tayang · host {idr(x.hostAmountIdr)} · fee {idr(x.feeAmountIdr)} · unlock {fmtTime(x.unlockAt)} · root <Hash v={x.proofRoot} /> · <Tx hash={x.txHash} />
             </div>
           ))}
           {result.skipped?.map((x: any) => <div key={`${x.campaignId}-${x.deviceAddress}`} className="alert">Dilewati #{x.campaignId} {short(x.deviceAddress)}: {x.reason}</div>)}
@@ -149,42 +147,37 @@ function SettleQueue() {
   );
 }
 
-function Disputes({ wallet }: { wallet: Wallet | null }) {
+function Disputes() {
   const s = useAsync(() => api<{ pendingPayouts: Payout[] }>('/admin/settlement-queue', { admin: true }), [], 4000);
   const now = useNow(1000);
-  const flag = async (p: Payout, sent: (h: Hex) => void) => {
-    const reason = window.prompt('Alasan / URL bukti dispute (di-hash jadi evidenceHash):');
-    if (!reason) throw new Error('Dibatalkan.');
-    const evidenceHash = keccak256(toHex(reason));
-    const { hash } = await write(wallet!, contracts.escrow, 'flagDispute', [BigInt(p.payoutIdOnchain), evidenceHash], sent);
-    return api(`/admin/disputes/${p.payoutIdOnchain}/flag`, { admin: true, body: { evidenceHash, reason, txHash: hash } });
+  const flag = async (p: Payout) => {
+    const reason = window.prompt('Alasan / URL bukti dispute (hash-nya dicatat on-chain):');
+    if (!reason || reason.trim().length < 3) throw new Error('Dibatalkan.');
+    return api(`/admin/disputes/${p.payoutIdOnchain}/flag`, { admin: true, body: { reason } });
   };
-  const resolve = async (p: Payout, slash: boolean, sent: (h: Hex) => void) => {
-    const { hash } = await write(wallet!, contracts.escrow, 'resolveDispute', [BigInt(p.payoutIdOnchain), slash], sent);
-    return api(`/admin/disputes/${p.payoutIdOnchain}/resolve`, { admin: true, body: { slash, txHash: hash } });
-  };
+  const resolve = (p: Payout, slash: boolean) => api(`/admin/disputes/${p.payoutIdOnchain}/resolve`, { admin: true, body: { slash } });
   return (
     <div className="card stack">
       <h3>Payout dalam Challenge Window / Dispute</h3>
       <Async state={s} isEmpty={(d) => d.pendingPayouts.length === 0} empty={<p>Tidak ada payout aktif.</p>}>
         {(d) => (
           <div className="scroll"><table>
-            <thead><tr><th>Payout</th><th>Kampanye</th><th>Host</th><th>USDC</th><th>Unlock</th><th>Status</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>Payout</th><th>Kampanye</th><th>Host</th><th>Bagian Host</th><th>Unlock</th><th>Status</th><th>Aksi</th></tr></thead>
             <tbody>{d.pendingPayouts.map((p) => {
               const locked = now < Date.parse(p.unlockAt);
               return (
                 <tr key={p.payoutIdOnchain}>
                   <td className="mono">#{p.payoutIdOnchain}</td><td className="mono">#{p.campaignId}</td><td className="mono">{short(p.hostAddress)}</td>
-                  <td className="mono">{usdc(p.hostAmountUsdc)}</td><td>{fmtTime(p.unlockAt)}</td>
+                  <td className="mono">{idr(p.hostAmountIdr)}</td><td>{fmtTime(p.unlockAt)}</td>
                   <td>{p.disputed ? <Badge kind="err">Disputed</Badge> : <Badge kind="warn">Window</Badge>}{p.disputeReason && <div className="muted">{p.disputeReason}</div>}</td>
                   <td className="stack">
                     {!p.disputed && (
-                      <ActionButton className="sm" label="Flag Dispute" disabled={!wallet || !locked} run={(sent) => flag(p, sent)} onDone={s.reload} />
+                      <ActionButton className="sm" label="Flag Dispute" disabled={!locked} run={() => flag(p)} onDone={s.reload} />
                     )}
                     {p.disputed && (
                       <>
-                        <ActionButton className="sm red" label="Slash (Kembalikan ke Pengiklan)" disabled={!wallet} confirm={`Slash payout #${p.payoutIdOnchain}? Dana kembali ke escrow pengiklan.`} run={(sent) => resolve(p, true, sent)} onDone={s.reload} />
-                        <ActionButton className="sm green" label="Unlock (Bebaskan ke Host)" disabled={!wallet} confirm={`Bebaskan payout #${p.payoutIdOnchain} ke host?`} run={(sent) => resolve(p, false, sent)} onDone={s.reload} />
+                        <ActionButton className="sm red" label="Slash (Kembalikan ke Pengiklan)" confirm={`Slash payout #${p.payoutIdOnchain}? Dana kembali ke anggaran pengiklan.`} run={() => resolve(p, true)} onDone={s.reload} />
+                        <ActionButton className="sm green" label="Unlock (Bebaskan ke Host)" confirm={`Bebaskan payout #${p.payoutIdOnchain} ke host?`} run={() => resolve(p, false)} onDone={s.reload} />
                       </>
                     )}
                   </td>
@@ -198,18 +191,16 @@ function Disputes({ wallet }: { wallet: Wallet | null }) {
   );
 }
 
-function Moderation({ wallet, hasKey }: { wallet: Wallet | null; hasKey: boolean }) {
-  const camps = useAsync(async () => {
-    const { campaigns } = await api<{ campaigns: { id: string; title: string; mediaUrl: string; mediaType: string; status: string; advertiser: string; moderationReason: string | null }[] }>('/campaigns');
-    const actives = await Promise.all(campaigns.map((c) => read<readonly [string, string, bigint, bigint, bigint, boolean]>(contracts.escrow, 'campaigns', [BigInt(c.id)])));
-    return campaigns.map((c, i) => ({ ...c, onchainActive: actives[i][5] }));
-  }, [], 5000);
+function Moderation() {
+  const camps = useAsync(
+    () => api<{ campaigns: { id: string; title: string; mediaUrl: string; mediaType: string; status: string; advertiser: string; moderationReason: string | null }[] }>('/campaigns').then((r) => r.campaigns),
+    [],
+    5000,
+  );
   const devs = useAsync(() => api<{ devices: { address: string; name: string; status: string; hdmiConnected: boolean; online: boolean }[] }>('/devices?status=ALL'), [], 5000);
 
-  const setCampaign = async (id: string, active: boolean, sent: (h: Hex) => void) => {
-    await write(wallet!, contracts.escrow, 'setActive', [BigInt(id), active], sent);
-    return api(`/admin/campaigns/${id}/moderate`, { method: 'PATCH', admin: true, body: { status: active ? 'ACTIVE' : 'PAUSED' } });
-  };
+  const setCampaign = (id: string, active: boolean) =>
+    api(`/admin/campaigns/${id}/moderate`, { method: 'PATCH', admin: true, body: { status: active ? 'ACTIVE' : 'PAUSED' } });
   const reject = async (id: string) => {
     const reason = window.prompt('Alasan penolakan kampanye:');
     if (!reason) throw new Error('Dibatalkan.');
@@ -229,11 +220,13 @@ function Moderation({ wallet, hasKey }: { wallet: Wallet | null; hasKey: boolean
                   <td className="mono">#{c.id}</td>
                   <td>{c.title}<br />{c.mediaUrl && (c.mediaType === 'IMAGE' ? <img src={c.mediaUrl} alt="" style={{ height: 48, border: '2px solid #111' }} /> : <a href={c.mediaUrl} target="_blank" rel="noreferrer">video</a>)}</td>
                   <td className="mono">{short(c.advertiser)}</td>
-                  <td><Badge kind={c.status === 'ACTIVE' ? 'ok' : c.status === 'PAUSED' ? 'warn' : 'err'}>{c.status}</Badge> <span className="muted">on-chain {c.onchainActive ? 'aktif' : 'nonaktif'}</span>{c.moderationReason && <div className="muted">{c.moderationReason}</div>}</td>
+                  <td><Badge kind={c.status === 'ACTIVE' ? 'ok' : c.status === 'PAUSED' ? 'warn' : 'err'}>{c.status}</Badge>{c.moderationReason && <div className="muted">{c.moderationReason}</div>}</td>
                   <td className="row">
-                    <ActionButton className={`sm ${c.onchainActive ? 'red' : 'green'}`} label={c.onchainActive ? 'Nonaktifkan Kampanye' : 'Aktifkan Kampanye'} disabled={!wallet || !hasKey}
-                      run={(sent) => setCampaign(c.id, !c.onchainActive, sent)} onDone={camps.reload} />
-                    {c.status !== 'REJECTED' && c.status !== 'ENDED' && <ActionButton className="sm white" label="Tolak (Off-Chain)" disabled={!hasKey} run={() => reject(c.id)} onDone={camps.reload} />}
+                    {(c.status === 'ACTIVE' || c.status === 'PAUSED') && (
+                      <ActionButton className={`sm ${c.status === 'ACTIVE' ? 'red' : 'green'}`} label={c.status === 'ACTIVE' ? 'Nonaktifkan Kampanye' : 'Aktifkan Kampanye'}
+                        run={() => setCampaign(c.id, c.status !== 'ACTIVE')} onDone={camps.reload} />
+                    )}
+                    {c.status !== 'REJECTED' && c.status !== 'ENDED' && <ActionButton className="sm white" label="Tolak" run={() => reject(c.id)} onDone={camps.reload} />}
                   </td>
                 </tr>))}</tbody>
             </table>
@@ -251,14 +244,77 @@ function Moderation({ wallet, hasKey }: { wallet: Wallet | null; hasKey: boolean
                   <td>{x.name}<br /><span className="mono muted">{short(x.address)}</span></td>
                   <td><Badge kind={x.status === 'ACTIVE' ? 'ok' : 'warn'}>{x.status}</Badge> <Badge kind={x.online ? 'ok' : 'err'}>{x.online ? 'Online' : 'Offline'}</Badge> <Badge kind={x.hdmiConnected ? 'ok' : 'err'}>{x.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
                   <td>{(x.status === 'ACTIVE' || x.status === 'PAUSED') && (
-                    <ActionButton className={`sm ${x.status === 'ACTIVE' ? 'red' : 'green'}`} label={x.status === 'ACTIVE' ? 'Nonaktifkan Box' : 'Aktifkan Box'} disabled={!wallet}
-                      run={(sent) => write(wallet!, contracts.registry, 'setActive', [x.address, x.status !== 'ACTIVE'], sent)} onDone={devs.reload} />
+                    <ActionButton className={`sm ${x.status === 'ACTIVE' ? 'red' : 'green'}`} label={x.status === 'ACTIVE' ? 'Nonaktifkan Box' : 'Aktifkan Box'}
+                      run={() => api(`/devices/${x.address}`, { method: 'PATCH', admin: true, body: { status: x.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' } })} onDone={devs.reload} />
                   )}</td>
                 </tr>))}</tbody>
             </table>
           )}
         </Async>
       </div>
+    </div>
+  );
+}
+
+interface WithdrawalRow { id: string; email: string; amountIdr: string; bankName: string; accountNumber: string; accountHolder: string; status: string; note: string | null; createdAt: string }
+
+function Withdrawals() {
+  const s = useAsync(() => api<{ withdrawals: WithdrawalRow[] }>('/admin/withdrawals', { admin: true }).then((r) => r.withdrawals), [], 10000);
+  const process = (id: string, status: 'PAID' | 'REJECTED') => {
+    const note = window.prompt(status === 'PAID' ? 'Catatan transfer (mis. no. referensi bank):' : 'Alasan penolakan:') ?? undefined;
+    if (status === 'REJECTED' && !note) throw new Error('Dibatalkan.');
+    return api(`/admin/withdrawals/${id}`, { method: 'PATCH', admin: true, body: { status, note } });
+  };
+  return (
+    <div className="card stack scroll">
+      <h3>Penarikan Saldo Host</h3>
+      <p className="muted">Transfer manual ke rekening host, lalu tandai Sudah Ditransfer. Tolak = saldo kembali ke host.</p>
+      <Async state={s} isEmpty={(d) => d.length === 0} empty={<p>Belum ada permintaan penarikan.</p>}>
+        {(rows) => (
+          <table>
+            <thead><tr><th>Tanggal</th><th>Host</th><th>Nominal</th><th>Rekening</th><th>Status</th><th>Aksi</th></tr></thead>
+            <tbody>{rows.map((w) => (
+              <tr key={w.id}>
+                <td>{fmtTime(w.createdAt)}</td><td>{w.email}</td><td className="mono">{idr(w.amountIdr)}</td>
+                <td>{w.bankName} · <span className="mono">{w.accountNumber}</span><br />{w.accountHolder}</td>
+                <td><Badge kind={w.status === 'PAID' ? 'ok' : w.status === 'REJECTED' ? 'err' : 'warn'}>{w.status}</Badge>{w.note && <div className="muted">{w.note}</div>}</td>
+                <td className="stack">{w.status === 'REQUESTED' && (
+                  <>
+                    <ActionButton className="sm green" label="Sudah Ditransfer" run={() => process(w.id, 'PAID')} onDone={s.reload} />
+                    <ActionButton className="sm red" label="Tolak" run={() => process(w.id, 'REJECTED')} onDone={s.reload} />
+                  </>
+                )}</td>
+              </tr>))}</tbody>
+          </table>
+        )}
+      </Async>
+    </div>
+  );
+}
+
+interface PaymentRow { orderId: string; email: string; title: string; grossIdr: string; status: string; midtransStatus: string | null; campaignId: string | null; txHash: string | null; error: string | null; createdAt: string }
+
+function Payments() {
+  const s = useAsync(() => api<{ payments: PaymentRow[] }>('/admin/payments', { admin: true }).then((r) => r.payments), [], 10000);
+  return (
+    <div className="card stack scroll">
+      <h3>Pembayaran Midtrans (Sandbox)</h3>
+      <Async state={s} isEmpty={(d) => d.length === 0} empty={<p>Belum ada order.</p>}>
+        {(rows) => (
+          <table>
+            <thead><tr><th>Order</th><th>Pengiklan</th><th>Nominal</th><th>Status</th><th>Kampanye / Tx</th><th>Aksi</th></tr></thead>
+            <tbody>{rows.map((p) => (
+              <tr key={p.orderId}>
+                <td className="mono">{p.orderId}<br /><span className="muted">{fmtTime(p.createdAt)}</span></td>
+                <td>{p.email}<br /><span className="muted">{p.title}</span></td>
+                <td className="mono">{idr(p.grossIdr)}</td>
+                <td><Badge kind={PAY_STATUS[p.status]?.[1] ?? ''}>{p.status}</Badge> <span className="muted">{p.midtransStatus ?? '-'}</span>{p.error && <div className="alert">{p.error}</div>}</td>
+                <td>{p.campaignId ? `#${p.campaignId}` : '-'} <Tx hash={p.txHash} /></td>
+                <td>{(p.status === 'FAILED_ONCHAIN' || p.status === 'PAID') && <ActionButton className="sm" label="Ulangi Aktivasi" run={() => api(`/admin/payments/${p.orderId}/retry`, { admin: true, body: {} })} onDone={s.reload} />}</td>
+              </tr>))}</tbody>
+          </table>
+        )}
+      </Async>
     </div>
   );
 }

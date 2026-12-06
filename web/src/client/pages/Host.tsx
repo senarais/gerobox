@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { isAddress, type Address, type Hex } from 'viem';
+import { isAddress } from 'viem';
 import { api } from '../lib/api';
-import { contracts, errMsg, write, type Wallet } from '../lib/chain';
-import { CATEGORY_LABEL, countdown, fmtTime, hh, short, toMicro, usdc } from '../lib/format';
-import { ActionButton, Async, Badge, Hash, NeedWallet, Tx, useAsync, useNow } from '../ui';
+import { errMsg } from '../lib/chain';
+import { CATEGORY_LABEL, countdown, fmtTime, hh, idr, toIdr } from '../lib/format';
+import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useNow } from '../ui';
 
 interface HostDevice {
   address: string;
@@ -39,30 +39,41 @@ interface Payout {
   deviceAddress: string;
   venueName: string;
   plays: number;
-  amountUsdc: string;
+  amountIdr: string;
   proofRoot: string;
   unlockAt: string;
   disputed: boolean;
   slashed: boolean;
-  claimed: boolean;
+  unlocked: boolean;
   txHash: string;
-  claimedTxHash: string | null;
+}
+interface Withdrawal {
+  id: string;
+  amountIdr: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  status: 'REQUESTED' | 'PAID' | 'REJECTED';
+  note: string | null;
+  createdAt: string;
+  processedAt: string | null;
 }
 interface HostData {
   devices: HostDevice[];
-  summary: { pendingBalanceUsdc: string; claimableBalanceUsdc: string; totalEarnedUsdc: string };
-  pendingPayouts: Payout[];
+  summary: { totalEarnedIdr: string; pendingIdr: string; withdrawnIdr: string; availableIdr: string };
+  payouts: Payout[];
+  withdrawals: Withdrawal[];
 }
 
-const loadHost = (w: Wallet) => api<HostData>(`/hosts/${w.address}/devices`);
+const loadHost = () => api<HostData>('/hosts/me/devices');
 
 // ---------------- /host ----------------
 export function HostList() {
-  return <NeedWallet>{(w) => <HostListInner w={w} />}</NeedWallet>;
+  return <NeedUser>{() => <HostListInner />}</NeedUser>;
 }
 
-function HostListInner({ w }: { w: Wallet }) {
-  const s = useAsync(() => loadHost(w), [w.address], 3000);
+function HostListInner() {
+  const s = useAsync(loadHost, [], 3000);
   return (
     <div className="stack">
       <div className="row between">
@@ -72,16 +83,16 @@ function HostListInner({ w }: { w: Wallet }) {
       <Async
         state={s}
         isEmpty={(d) => d.devices.length === 0}
-        empty={<><p>Belum ada STB terdaftar di wallet ini.</p><a className="btn" href="/host/pair">Scan QR & Daftarkan Box Pertama</a></>}
+        empty={<><p>Belum ada STB terdaftar di akun ini.</p><a className="btn" href="/host/pair">Scan QR & Daftarkan Box Pertama</a></>}
       >
         {(d) => (
           <>
             <div className="card y row between">
               <span><b>{d.devices.filter((x) => x.online).length}</b> box online</span>
-              <a href="/host/earnings">Claimable: <b className="mono">{usdc(d.summary.claimableBalanceUsdc)} USDC</b></a>
+              <a href="/host/earnings">Saldo bisa ditarik: <b className="mono">{idr(d.summary.availableIdr)}</b></a>
             </div>
             <div className="grid">
-              {d.devices.map((dev) => <DeviceCard key={dev.address} w={w} d={dev} reload={s.reload} />)}
+              {d.devices.map((dev) => <DeviceCard key={dev.address} d={dev} reload={s.reload} />)}
             </div>
           </>
         )}
@@ -90,7 +101,7 @@ function HostListInner({ w }: { w: Wallet }) {
   );
 }
 
-function DeviceCard({ w, d, reload }: { w: Wallet; d: HostDevice; reload: () => void }) {
+function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
   const [edit, setEdit] = useState(false);
   const prime = d.primeHours.map(hh).join(', ') || '-';
   return (
@@ -100,41 +111,41 @@ function DeviceCard({ w, d, reload }: { w: Wallet; d: HostDevice; reload: () => 
         <Badge kind={d.status === 'ACTIVE' ? 'ok' : 'warn'}>{d.status}</Badge>
       </div>
       <div className="muted">{CATEGORY_LABEL[d.category]} · {d.locationLabel || '-'}</div>
-      <Hash v={d.address} />
+      <div className="muted">ID Box <Hash v={d.address} /></div>
       <div className="row">
         <Badge kind={d.online ? 'ok' : 'err'}>{d.online ? 'Online' : 'Offline'}</Badge>
         <Badge kind={d.hdmiConnected ? 'ok' : 'err'}>{d.hdmiConnected ? 'HDMI Terhubung' : 'HDMI Terputus'}</Badge>
-        <Badge kind={d.anomalyFlag ? 'err' : 'ok'}>{d.anomalyFlag ? 'BSSID/EDID Anomali' : 'Lokasi Sesuai'}</Badge>
-        {!d.registeredOnchain && <Badge kind="warn">Belum On-Chain</Badge>}
+        <Badge kind={d.anomalyFlag ? 'err' : 'ok'}>{d.anomalyFlag ? 'TV/WiFi Berubah' : 'Lokasi Sesuai'}</Badge>
+        {!d.registeredOnchain && <Badge kind="warn">Menunggu Pendaftaran</Badge>}
       </div>
       <div className="muted">
         TV: {d.edidLabel ?? '-'} · WiFi: {d.wifiSsid ?? '-'} · Heartbeat: {fmtTime(d.lastHeartbeatAt)} · seq {d.lastSeq}
       </div>
       <div>Jam buka <b className="mono">{hh(d.openHour)} - {hh(d.closeHour % 24)}</b> · Prime <span className="mono">{prime}</span></div>
-      <div className="mono">Reguler ${usdc(d.regularPrice)} · Prime ${usdc(d.primePrice)} · Maks {d.maxSlotsPerHour} slot/jam</div>
+      <div className="mono">Reguler {idr(d.regularPrice)} · Prime {idr(d.primePrice)} · Maks {d.maxSlotsPerHour} slot/jam</div>
       <div className="row">
         {d.registeredOnchain && (
           <ActionButton
             className={d.status === 'ACTIVE' ? 'red sm' : 'green sm'}
             label={d.status === 'ACTIVE' ? 'Jeda Box' : 'Aktifkan Box'}
-            run={(sent) => write(w, contracts.registry, 'setActive', [d.address, d.status !== 'ACTIVE'], sent)}
+            run={() => api(`/devices/${d.address}`, { method: 'PATCH', body: { status: d.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' } })}
             onDone={reload}
           />
         )}
         <button className="btn sm white" onClick={() => setEdit(!edit)}>Edit Jadwal & Tarif</button>
       </div>
-      {edit && <EditDevice w={w} d={d} onDone={() => { setEdit(false); reload(); }} />}
+      {edit && <EditDevice d={d} onDone={() => { setEdit(false); reload(); }} />}
     </div>
   );
 }
 
-function EditDevice({ w, d, onDone }: { w: Wallet; d: HostDevice; onDone: () => void }) {
+function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
   const [f, setF] = useState({
     openHour: d.openHour,
     closeHour: d.closeHour,
     primeHours: d.primeHours.join(','),
-    regular: usdc(d.regularPrice),
-    prime: usdc(d.primePrice),
+    regular: d.regularPrice,
+    prime: d.primePrice,
     maxSlotsPerHour: d.maxSlotsPerHour,
   });
   return (
@@ -146,22 +157,21 @@ function EditDevice({ w, d, onDone }: { w: Wallet; d: HostDevice; onDone: () => 
       </div>
       <div className="field"><label htmlFor="ep">Jam Prime (koma)</label><input id="ep" value={f.primeHours} onChange={(e) => setF({ ...f, primeHours: e.target.value })} /></div>
       <div className="row">
-        <div className="field"><label htmlFor="er">Tarif Reguler (USDC)</label><input id="er" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
-        <div className="field"><label htmlFor="epr">Tarif Prime (USDC)</label><input id="epr" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
+        <div className="field"><label htmlFor="er">Tarif Reguler (Rp)</label><input id="er" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
+        <div className="field"><label htmlFor="epr">Tarif Prime (Rp)</label><input id="epr" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
       </div>
       <ActionButton
         label="Simpan"
         run={() =>
           api(`/devices/${d.address}`, {
             method: 'PATCH',
-            wallet: w,
             body: {
               openHour: f.openHour,
               closeHour: f.closeHour,
               maxSlotsPerHour: f.maxSlotsPerHour,
               primeHours: f.primeHours.split(',').map((x) => x.trim()).filter(Boolean).map(Number),
-              regularPrice: toMicro(f.regular),
-              primePrice: toMicro(f.prime),
+              regularPrice: toIdr(f.regular).toString(),
+              primePrice: toIdr(f.prime).toString(),
             },
           })
         }
@@ -173,7 +183,7 @@ function EditDevice({ w, d, onDone }: { w: Wallet; d: HostDevice; onDone: () => 
 
 // ---------------- /host/pair ----------------
 export function HostPair() {
-  return <NeedWallet>{(w) => <PairWizard w={w} />}</NeedWallet>;
+  return <NeedUser>{() => <PairWizard />}</NeedUser>;
 }
 
 interface PairStatus {
@@ -200,7 +210,7 @@ function parseQr(text: string) {
   }
 }
 
-function PairWizard({ w }: { w: Wallet }) {
+function PairWizard() {
   const [step, setStep] = useState(1);
   const [device, setDevice] = useState('');
   const [code, setCode] = useState('');
@@ -213,18 +223,17 @@ function PairWizard({ w }: { w: Wallet }) {
     openHour: 9,
     closeHour: 22,
     primeHours: [11, 12, 13, 17, 18, 19, 20],
-    regular: '0.05',
-    prime: '0.10',
+    regular: '500',
+    prime: '1000',
     maxSlotsPerHour: 12,
   });
   const [err, setErr] = useState('');
   const [status, setStatus] = useState<PairStatus | null>(null);
   const [pollStart, setPollStart] = useState(0);
-  const [txHash, setTxHash] = useState<string | null>(null);
   const now = useNow(1000);
 
-  // Langkah 3: polling pairing-status tiap 2 detik, timeout 120 detik.
-  const polling = step === 3 && !status?.signature && !status?.registered && now - pollStart < 120_000;
+  // Langkah 3: polling pairing-status tiap 2 detik sampai terdaftar (server mendaftarkan box), timeout 180 detik.
+  const polling = step === 3 && !status?.registered && now - pollStart < 180_000;
   useEffect(() => {
     if (step !== 3 || !polling) return;
     const id = setInterval(() => api<PairStatus>(`/devices/${device}/pairing-status`).then(setStatus).catch(() => {}), 2000);
@@ -238,14 +247,14 @@ function PairWizard({ w }: { w: Wallet }) {
     <div className="stack">
       <h1>Pasang Box</h1>
       <div className="steps">
-        {['1. Scan QR STB', '2. Profil Tempat Usaha', '3. Konfirmasi On-Chain'].map((t, i) => (
+        {['1. Scan QR STB', '2. Profil Tempat Usaha', '3. Hubungkan STB'].map((t, i) => (
           <span key={t} className={step === i + 1 ? 'on' : ''}>{t}</span>
         ))}
       </div>
 
       {step === 1 && (
         <div className="card">
-          <p className="muted">Scan kamera belum tersedia di prototype; tempel isi QR atau isi manual.</p>
+          <p className="muted">Scan QR di layar TV dengan kamera HP, lalu tempel hasilnya di sini (atau isi kode & ID box manual).</p>
           <div className="field">
             <label htmlFor="qr">Isi QR (JSON / URL)</label>
             <input id="qr" className="mono" value={qr} placeholder='{"device":"0x...","code":"A7K9P2"}' onChange={(e) => {
@@ -255,8 +264,8 @@ function PairWizard({ w }: { w: Wallet }) {
             }} />
           </div>
           <div className="field"><label htmlFor="code">Kode Pairing (6 Karakter)</label><input id="code" className="mono" value={code} maxLength={6} onChange={(e) => setCode(e.target.value.toUpperCase())} /></div>
-          <div className="field"><label htmlFor="dev">Alamat Perangkat (0x...)</label><input id="dev" className="mono" value={device} onChange={(e) => setDevice(e.target.value.trim())} /></div>
-          {!devOk && device && <div className="alert">Alamat perangkat tidak valid.</div>}
+          <div className="field"><label htmlFor="dev">ID Box (tertera di layar TV)</label><input id="dev" className="mono" value={device} onChange={(e) => setDevice(e.target.value.trim())} /></div>
+          {!devOk && device && <div className="alert">ID box tidak valid.</div>}
           <button className="btn" disabled={!devOk || !codeOk} onClick={() => setStep(2)}>Lanjut</button>
         </div>
       )}
@@ -299,8 +308,8 @@ function PairWizard({ w }: { w: Wallet }) {
               })}
           </div>
           <div className="row">
-            <div className="field"><label htmlFor="rp">Tarif Reguler / tayang (USDC)</label><input id="rp" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
-            <div className="field"><label htmlFor="pp">Tarif Prime / tayang (USDC)</label><input id="pp" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
+            <div className="field"><label htmlFor="rp">Tarif Reguler / tayang (Rp)</label><input id="rp" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
+            <div className="field"><label htmlFor="pp">Tarif Prime / tayang (Rp)</label><input id="pp" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
           </div>
           {err && <div className="alert">{err}</div>}
           <div className="row">
@@ -312,9 +321,7 @@ function PairWizard({ w }: { w: Wallet }) {
                 setErr('');
                 try {
                   await api(`/devices/${device.toLowerCase()}/pairing-init`, {
-                    wallet: w,
                     body: {
-                      hostAddress: w.address,
                       pairingCode: code,
                       name: f.name.trim(),
                       category: f.category,
@@ -322,8 +329,8 @@ function PairWizard({ w }: { w: Wallet }) {
                       openHour: f.openHour,
                       closeHour: f.closeHour,
                       primeHours: f.primeHours.filter((h) => h >= f.openHour && h < f.closeHour),
-                      regularPrice: toMicro(f.regular),
-                      primePrice: toMicro(f.prime),
+                      regularPrice: toIdr(f.regular).toString(),
+                      primePrice: toIdr(f.prime).toString(),
                       timezone: f.timezone,
                       maxSlotsPerHour: f.maxSlotsPerHour,
                     },
@@ -345,30 +352,25 @@ function PairWizard({ w }: { w: Wallet }) {
 
       {step === 3 && (
         <div className="card stack">
-          {status?.registered || txHash ? (
+          {status?.registered ? (
             <div className="ok-msg">
-              Box Berhasil Terdaftar. <Tx hash={txHash} /> <a className="btn sm white" href="/host">Lihat Daftar Box</a>
+              Box berhasil terdaftar. <a className="btn sm white" href="/host">Lihat Daftar Box</a>
             </div>
-          ) : !status?.signature ? (
-            <>
-              <p><b>Menunggu STB menandatangani identitas perangkat...</b> (STB membaca hostAddress lalu menandatangani keccak256(host, chainId, registry))</p>
-              {!polling && <button className="btn" onClick={() => setPollStart(Date.now())}>Coba Polling Ulang</button>}
-            </>
           ) : (
             <>
-              <table><tbody>
-                <tr><th>Device</th><td className="mono">{device}</td></tr>
-                <tr><th>TV EDID</th><td><Hash v={status.edidHash} /></td></tr>
-                <tr><th>WiFi BSSID</th><td><Hash v={status.wifiBssidHash} /></td></tr>
-                <tr><th>Jam Buka</th><td className="mono">{hh(f.openHour)} - {hh(f.closeHour % 24)}</td></tr>
-                <tr><th>Host</th><td className="mono">{short(status.hostAddress)}</td></tr>
-              </tbody></table>
-              <ActionButton
-                className="black"
-                label="Konfirmasi Pendaftaran di Wallet"
-                run={(sent) => write(w, contracts.registry, 'registerDevice', [device as Address, status.signature as Hex], sent)}
-                onDone={(r) => setTxHash((r as { hash: string }).hash)}
-              />
+              <p>
+                <b>{status?.signature ? 'STB terhubung. Mendaftarkan box...' : 'Menunggu STB terhubung...'}</b> Biarkan STB menyala dan tersambung internet;
+                identitas box dicatat otomatis, tidak perlu konfirmasi apa pun.
+              </p>
+              {status?.signature && (
+                <table><tbody>
+                  <tr><th>Box</th><td className="mono">{device}</td></tr>
+                  <tr><th>Identitas TV</th><td><Hash v={status.edidHash} /></td></tr>
+                  <tr><th>Identitas WiFi</th><td><Hash v={status.wifiBssidHash} /></td></tr>
+                  <tr><th>Jam Buka</th><td className="mono">{hh(f.openHour)} - {hh(f.closeHour % 24)}</td></tr>
+                </tbody></table>
+              )}
+              {!polling && <button className="btn" onClick={() => setPollStart(Date.now())}>Cek Lagi</button>}
             </>
           )}
         </div>
@@ -379,92 +381,105 @@ function PairWizard({ w }: { w: Wallet }) {
 
 // ---------------- /host/earnings ----------------
 export function HostEarnings() {
-  return <NeedWallet>{(w) => <Earnings w={w} />}</NeedWallet>;
+  return <NeedUser>{() => <Earnings />}</NeedUser>;
 }
 
-function Earnings({ w }: { w: Wallet }) {
-  const s = useAsync(() => loadHost(w), [w.address], 3000);
+const W_STATUS: Record<Withdrawal['status'], [string, 'ok' | 'warn' | 'err']> = {
+  REQUESTED: ['Diproses', 'warn'],
+  PAID: ['Sudah Ditransfer', 'ok'],
+  REJECTED: ['Ditolak', 'err'],
+};
+
+function Earnings() {
+  const s = useAsync(loadHost, [], 5000);
   const now = useNow(1000);
-  const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
   return (
     <div className="stack">
       <h1>Penghasilan</h1>
-      <Async state={s} isEmpty={(d) => d.pendingPayouts.length === 0} empty={<p>Belum ada payout. Payout muncul setelah settlement log valid.</p>}>
-        {(d) => {
-          // Status dihitung client-side agar Pending otomatis pindah ke Claimable saat countdown habis.
-          const isClaimable = (p: Payout) => !p.claimed && !p.disputed && !p.slashed && now >= Date.parse(p.unlockAt);
-          const pending = d.pendingPayouts.filter((p) => !p.claimed && !isClaimable(p));
-          const claimable = d.pendingPayouts.filter(isClaimable);
-          const history = d.pendingPayouts.filter((p) => p.claimed);
-          const sum = (xs: Payout[]) => xs.reduce((t, p) => t + BigInt(p.amountUsdc), 0n);
-          const selected = claimable.filter((p) => !unchecked.has(p.payoutIdOnchain));
-          return (
-            <>
-              <div className="grid">
-                <div className="card y">
-                  <div className="muted">Pending Payout</div>
-                  <div className="big mono">{usdc(sum(pending))} USDC</div>
-                  <p className="muted">Otomatis menjadi Claimable saat waktu tunggu selesai tanpa dispute.</p>
-                </div>
-                <div className="card g">
-                  <div className="muted">Claimable Balance</div>
-                  <div className="big mono">{usdc(sum(claimable))} USDC</div>
-                  <ActionButton
-                    className="black"
-                    label={`Claim Semua (${usdc(sum(claimable))} USDC)`}
-                    disabled={claimable.length === 0}
-                    run={(sent) => write(w, contracts.escrow, 'claim', [claimable.map((p) => BigInt(p.payoutIdOnchain))], sent)}
-                    onDone={s.reload}
-                  />
-                </div>
+      <Async state={s}>
+        {(d) => (
+          <>
+            <div className="grid">
+              <div className="card g">
+                <div className="muted">Saldo Bisa Ditarik</div>
+                <div className="big mono">{idr(d.summary.availableIdr)}</div>
               </div>
+              <div className="card y">
+                <div className="muted">Masa Tunggu</div>
+                <div className="big mono">{idr(d.summary.pendingIdr)}</div>
+                <p className="muted">Pendapatan masuk saldo setelah masa verifikasi selesai tanpa sengketa.</p>
+              </div>
+              <div className="card b">
+                <div className="muted">Total Pendapatan · Sudah Ditarik</div>
+                <div className="big mono">{idr(d.summary.totalEarnedIdr)}</div>
+                <span className="mono">{idr(d.summary.withdrawnIdr)}</span>
+              </div>
+            </div>
 
-              <h2>Menunggu Pencairan</h2>
-              {pending.length === 0 ? <div className="state">Tidak ada payout pending.</div> : (
-                <div className="scroll"><table>
-                  <thead><tr><th>Payout</th><th>Kampanye</th><th>Box</th><th>Tayang</th><th>USDC (80%)</th><th>Countdown</th><th>Status</th><th>Tx</th></tr></thead>
-                  <tbody>{pending.map((p) => (
-                    <tr key={p.payoutIdOnchain}>
-                      <td className="mono">#{p.payoutIdOnchain}</td><td className="mono">#{p.campaignId}</td><td>{p.venueName}</td><td className="mono">{p.plays}</td>
-                      <td className="mono">{usdc(p.amountUsdc)}</td><td className="mono">{p.disputed ? '-' : countdown(Date.parse(p.unlockAt) - now)}</td>
-                      <td>{p.disputed ? <Badge kind="err">Dalam Dispute</Badge> : <Badge kind="warn">Menunggu Window</Badge>}</td><td><Tx hash={p.txHash} /></td>
+            <WithdrawForm available={BigInt(d.summary.availableIdr)} onDone={s.reload} />
+
+            {d.withdrawals.length > 0 && (
+              <div className="card scroll">
+                <h3>Riwayat Penarikan</h3>
+                <table>
+                  <thead><tr><th>Tanggal</th><th>Nominal</th><th>Rekening</th><th>Status</th></tr></thead>
+                  <tbody>{d.withdrawals.map((w) => (
+                    <tr key={w.id}>
+                      <td>{fmtTime(w.createdAt)}</td><td className="mono">{idr(w.amountIdr)}</td>
+                      <td>{w.bankName} · <span className="mono">{w.accountNumber}</span> · {w.accountHolder}</td>
+                      <td><Badge kind={W_STATUS[w.status][1]}>{W_STATUS[w.status][0]}</Badge>{w.note && <div className="muted">{w.note}</div>}</td>
                     </tr>))}</tbody>
-                </table></div>
-              )}
+                </table>
+              </div>
+            )}
 
-              <h2>Siap Diklaim</h2>
-              {claimable.length === 0 ? <div className="state">Belum ada yang bisa diklaim.</div> : (
-                <div className="stack">
-                  <table>
-                    <thead><tr><th>Pilih</th><th>Payout</th><th>Box</th><th>USDC</th></tr></thead>
-                    <tbody>{claimable.map((p) => (
-                      <tr key={p.payoutIdOnchain}>
-                        <td><input type="checkbox" aria-label={`pilih payout ${p.payoutIdOnchain}`} checked={!unchecked.has(p.payoutIdOnchain)}
-                          onChange={() => { const n = new Set(unchecked); n.has(p.payoutIdOnchain) ? n.delete(p.payoutIdOnchain) : n.add(p.payoutIdOnchain); setUnchecked(n); }} /></td>
-                        <td className="mono">#{p.payoutIdOnchain}</td><td>{p.venueName}</td><td className="mono">{usdc(p.amountUsdc)}</td>
-                      </tr>))}</tbody>
-                  </table>
-                  <ActionButton label="Claim Terpilih" disabled={selected.length === 0}
-                    run={(sent) => write(w, contracts.escrow, 'claim', [selected.map((p) => BigInt(p.payoutIdOnchain))], sent)} onDone={s.reload} />
-                </div>
-              )}
-
-              <h2>Riwayat Cair</h2>
-              {history.length === 0 ? <div className="state">Belum ada riwayat.</div> : (
-                <div className="scroll"><table>
-                  <thead><tr><th>Payout</th><th>Box</th><th>USDC</th><th>Status</th><th>Tx</th></tr></thead>
-                  <tbody>{history.map((p) => (
+            <h2>Rincian Pendapatan</h2>
+            {d.payouts.length === 0 ? <div className="state">Belum ada pendapatan. Muncul setelah tayangan iklan diverifikasi.</div> : (
+              <div className="scroll"><table>
+                <thead><tr><th>Kampanye</th><th>Box</th><th>Tayang</th><th>Bagian Anda (80%)</th><th>Status</th><th>Catatan Permanen</th></tr></thead>
+                <tbody>{d.payouts.map((p) => {
+                  const unlocked = !p.disputed && !p.slashed && now >= Date.parse(p.unlockAt);
+                  return (
                     <tr key={p.payoutIdOnchain}>
-                      <td className="mono">#{p.payoutIdOnchain}</td><td>{p.venueName}</td><td className="mono">{usdc(p.amountUsdc)}</td>
-                      <td>{p.slashed ? <Badge kind="err">Slashed</Badge> : <Badge kind="ok">Claimed</Badge>}</td>
-                      <td><Tx hash={p.claimedTxHash ?? p.txHash} /></td>
-                    </tr>))}</tbody>
-                </table></div>
-              )}
-            </>
-          );
-        }}
+                      <td className="mono">#{p.campaignId}</td><td>{p.venueName}</td><td className="mono">{p.plays}</td><td className="mono">{idr(p.amountIdr)}</td>
+                      <td>{p.slashed ? <Badge kind="err">Dibatalkan</Badge> : p.disputed ? <Badge kind="err">Dalam Sengketa</Badge> : unlocked ? <Badge kind="ok">Masuk Saldo</Badge> : <Badge kind="warn">Tunggu {countdown(Date.parse(p.unlockAt) - now)}</Badge>}</td>
+                      <td><Tx hash={p.txHash} /></td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table></div>
+            )}
+          </>
+        )}
       </Async>
+    </div>
+  );
+}
+
+function WithdrawForm({ available, onDone }: { available: bigint; onDone: () => void }) {
+  const [f, setF] = useState({ amount: '', bankName: '', accountNumber: '', accountHolder: '' });
+  const amount = toIdr(f.amount);
+  const ok = amount >= 10_000n && amount <= available && f.bankName.trim() && /^[0-9]{5,20}$/.test(f.accountNumber) && f.accountHolder.trim();
+  return (
+    <div className="card stack">
+      <h3>Tarik Saldo ke Rekening</h3>
+      <div className="row">
+        <div className="field"><label htmlFor="wa">Nominal (Rp, min 10.000)</label><input id="wa" className="mono" inputMode="numeric" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></div>
+        <button className="btn sm white" disabled={available < 10_000n} onClick={() => setF({ ...f, amount: available.toString() })}>Semua</button>
+      </div>
+      <div className="row">
+        <div className="field"><label htmlFor="wb">Bank / E-wallet</label><input id="wb" value={f.bankName} placeholder="BCA" onChange={(e) => setF({ ...f, bankName: e.target.value })} /></div>
+        <div className="field"><label htmlFor="wn">Nomor Rekening</label><input id="wn" className="mono" inputMode="numeric" value={f.accountNumber} onChange={(e) => setF({ ...f, accountNumber: e.target.value.trim() })} /></div>
+        <div className="field"><label htmlFor="wh">Nama Pemilik</label><input id="wh" value={f.accountHolder} onChange={(e) => setF({ ...f, accountHolder: e.target.value })} /></div>
+      </div>
+      <ActionButton
+        className="black"
+        label={`Ajukan Penarikan ${amount > 0n ? idr(amount) : ''}`}
+        disabled={!ok}
+        run={() => api('/withdrawals', { body: { amountIdr: amount.toString(), bankName: f.bankName.trim(), accountNumber: f.accountNumber, accountHolder: f.accountHolder.trim() } })}
+        onDone={() => { setF({ ...f, amount: '' }); onDone(); }}
+      />
+      <span className="muted">Penarikan diproses manual oleh admin, biasanya 1x24 jam kerja.</span>
     </div>
   );
 }

@@ -81,8 +81,8 @@ export function campaignDto(c: Campaign, deviceAddresses?: string[]) {
   };
 }
 
-export const isClaimable = (s: Settlement, now = Date.now()) =>
-  !s.claimed && !s.disputed && !s.slashed && now >= Date.parse(s.unlock_at);
+/** Payout masuk saldo yang bisa ditarik: lewat challenge window, tidak disputed/slashed. */
+export const isUnlocked = (s: Settlement, now = Date.now()) => !s.disputed && !s.slashed && now >= Date.parse(s.unlock_at);
 
 export function payoutDto(s: Settlement) {
   return {
@@ -91,15 +91,14 @@ export function payoutDto(s: Settlement) {
     deviceAddress: s.device_address,
     hostAddress: s.host_address,
     plays: s.plays,
-    hostAmountUsdc: String(s.host_amount),
-    feeAmountUsdc: String(s.fee_amount),
+    hostAmountIdr: String(s.host_amount),
+    feeAmountIdr: String(s.fee_amount),
     proofRoot: s.proof_root,
     unlockAt: iso(s.unlock_at),
     disputed: s.disputed,
     disputeEvidenceHash: s.dispute_evidence_hash,
     disputeReason: s.dispute_reason,
     slashed: s.slashed,
-    claimed: s.claimed,
     txHash: s.tx_hash,
   };
 }
