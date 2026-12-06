@@ -125,6 +125,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        // Overlay mode: keep scheduler/heartbeat alive while host uses YouTube/Spotify (AdOverlayService is foreground)
+        if (currentScreen == Screen.PLAYER && prefs.operationMode == AppPrefs.MODE_OVERLAY) {
+            super.onStop()
+            return
+        }
         playerView?.stop()
         pairingView?.stop()
         heartbeatManager.stop()
@@ -154,11 +159,12 @@ class MainActivity : AppCompatActivity() {
                 openDiagnosticsDialog()
                 return true
             }
-            // Prevent Back from exiting HOME launcher while on Player screen
+            // Back on Player never finishes the activity: overlay mode goes to background, dedicated mode ignores it
             if (event.keyCode == KeyEvent.KEYCODE_BACK &&
                 currentScreen == Screen.PLAYER &&
                 diagnosticsDialog?.isShowing != true
             ) {
+                if (prefs.operationMode == AppPrefs.MODE_OVERLAY) moveTaskToBack(true)
                 return true
             }
         }

@@ -23,6 +23,7 @@ import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -130,6 +131,7 @@ class AdOverlayService : Service() {
         try {
             windowManager.addView(rootView, params)
             overlayView = rootView
+            activeOverlayView = rootView
             startCountdown(countdownPill, durationSec)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to add overlay view: ${e.message}")
@@ -255,6 +257,7 @@ class AdOverlayService : Service() {
                 }
                 exoPlayer = player
                 playerView.player = player
+                activeVideoSurface = playerView.videoSurfaceView as? SurfaceView
                 root.addView(
                     playerView,
                     FrameLayout.LayoutParams(
@@ -369,6 +372,8 @@ class AdOverlayService : Service() {
                 }
             }
             overlayView = null
+            activeOverlayView = null
+            activeVideoSurface = null
         } finally {
             abandonAudioFocus()
         }
@@ -457,6 +462,12 @@ class AdOverlayService : Service() {
 
         const val FORMAT_LBAR = "LBAR"
         const val FORMAT_FULLSCREEN = "FULLSCREEN"
+
+        // Read by PlayerView to screenshot the ad actually on screen in overlay mode
+        @Volatile var activeOverlayView: View? = null
+            private set
+        @Volatile var activeVideoSurface: SurfaceView? = null
+            private set
 
         private const val ACTION_START = "com.depinads.stb.action.START_OVERLAY_SERVICE"
         private const val ACTION_SHOW_AD = "com.depinads.stb.action.SHOW_AD_OVERLAY"

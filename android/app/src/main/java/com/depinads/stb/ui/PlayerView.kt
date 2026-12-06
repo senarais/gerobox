@@ -845,6 +845,10 @@ class PlayerView(
 
     private suspend fun captureCurrentAdFrame(): CaptureResult? {
         return try {
+            if (prefs.operationMode == AppPrefs.MODE_OVERLAY) {
+                AdOverlayService.activeVideoSurface?.let { return screenCapturer.captureSurface(it) }
+                AdOverlayService.activeOverlayView?.let { return screenCapturer.captureView(it) }
+            }
             if (isPlayingVideo && videoSurfaceView.visibility == View.VISIBLE) {
                 screenCapturer.captureSurface(videoSurfaceView)
             } else {

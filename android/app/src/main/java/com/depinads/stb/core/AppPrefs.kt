@@ -33,7 +33,7 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_BYPASS_HDMI_CHECK, value).apply()
 
     var operationMode: String
-        get() = prefs.getString(KEY_OPERATION_MODE, MODE_DEDICATED) ?: MODE_DEDICATED
+        get() = prefs.getString(KEY_OPERATION_MODE, MODE_OVERLAY) ?: MODE_OVERLAY
         set(value) = prefs.edit().putString(KEY_OPERATION_MODE, value).apply()
 
     var openHour: Int
