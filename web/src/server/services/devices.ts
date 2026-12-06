@@ -1,14 +1,15 @@
 import 'server-only';
 import { z } from 'zod';
 import { syncIfStale } from '../aggregator/indexer';
-import { requireWallet } from '../auth/guards';
+import { requireUser } from '../auth/guards';
+import { operatorWrite } from '../chain/client';
 import type { Tables } from '../database.types';
 import { big, db, must, num } from '../db';
 import { env, tuning } from '../env';
-import { ApiError, iso, parse, readJson, zAddress, zHour, zMicroUsdc } from '../http';
+import { ApiError, iso, parse, readJson, zAddress, zHour, zIdr } from '../http';
 import { usedSlotsByHour } from '../scheduler/slots';
 import { availableSummary, hoursView, localDate } from '../scheduler/time';
-import { hostDevice, isClaimable, publicDevice } from './dto';
+import { hostDevice, isUnlocked, publicDevice } from './dto';
 
 const zCategory = z.enum(['COFFEESHOP', 'WARKOP', 'BARBERSHOP', 'KLINIK', 'OTHER']);
 const zTimezone = z.string().refine((tz) => {
@@ -86,11 +87,10 @@ export async function deviceSlots(rawAddress: string, url: URL) {
 
 /** POST /devices/:address/pairing-init — Host memulai pairing 2-langkah. */
 export async function pairingInit(req: Request, rawAddress: string) {
-  const caller = await requireWallet(req);
+  const caller = await requireUser(req);
   const address = parse(zAddress, rawAddress);
   const b = parse(
     z.object({
-      hostAddress: zAddress,
       pairingCode: z.string().regex(/^[A-Za-z0-9]{4,12}$/).transform((s) => s.toUpperCase()),
       name: z.string().trim().min(1).max(120),
       category: zCategory,
@@ -98,14 +98,13 @@ export async function pairingInit(req: Request, rawAddress: string) {
       openHour: zHour,
       closeHour: zClose,
       primeHours: zPrimeHours,
-      regularPrice: zMicroUsdc,
-      primePrice: zMicroUsdc,
+      regularPrice: zIdr,
+      primePrice: zIdr,
       timezone: zTimezone.default('Asia/Jakarta'),
       maxSlotsPerHour: zMaxSlots.default(12),
     }),
     await readJson(req),
   );
-  if (b.hostAddress !== caller.wallet) throw new ApiError(403, 'HOST_MISMATCH', 'hostAddress harus sama dengan wallet yang login.');
   assertVenueProfile({
     open_hour: b.openHour,
     close_hour: b.closeHour,
@@ -122,7 +121,7 @@ export async function pairingInit(req: Request, rawAddress: string) {
       .upsert(
         {
           address,
-          pending_host_address: b.hostAddress,
+          pending_host_address: caller.account,
           pairing_code: b.pairingCode,
           pairing_signature: null,
           pairing_initiated_at: new Date().toISOString(),
@@ -145,7 +144,7 @@ export async function pairingInit(req: Request, rawAddress: string) {
 
 /** PATCH /devices/:address — Host pemilik atau Admin. */
 export async function patchDevice(req: Request, rawAddress: string) {
-  const caller = await requireWallet(req);
+  const caller = await requireUser(req);
   const address = parse(zAddress, rawAddress);
   const b = parse(
     z
@@ -156,8 +155,8 @@ export async function patchDevice(req: Request, rawAddress: string) {
         openHour: zHour,
         closeHour: zClose,
         primeHours: zPrimeHours,
-        regularPrice: zMicroUsdc,
-        primePrice: zMicroUsdc,
+        regularPrice: zIdr,
+        primePrice: zIdr,
         maxSlotsPerHour: zMaxSlots,
         timezone: zTimezone,
         status: z.enum(['ACTIVE', 'PAUSED']),
@@ -168,7 +167,7 @@ export async function patchDevice(req: Request, rawAddress: string) {
   );
   const d = must(await db().from('devices').select('*').eq('address', address).maybeSingle());
   if (!d) throw new ApiError(404, 'DEVICE_NOT_FOUND', 'Device tidak ditemukan.');
-  if (!caller.isAdmin && d.host_address !== caller.wallet) throw new ApiError(403, 'NOT_DEVICE_HOST', 'Hanya host pemilik device atau admin.');
+  if (!caller.isAdmin && d.host_address !== caller.account) throw new ApiError(403, 'NOT_DEVICE_HOST', 'Hanya host pemilik device atau admin.');
   if (b.status === 'ACTIVE' && !d.registered_onchain) throw new ApiError(409, 'NOT_REGISTERED', 'Device belum terdaftar on-chain.');
 
   const patch: Partial<Tables<'devices'>> = {
@@ -186,49 +185,89 @@ export async function patchDevice(req: Request, rawAddress: string) {
   };
   const merged = { ...d, ...patch };
   assertVenueProfile({ ...merged, regular_price: big(merged.regular_price), prime_price: big(merged.prime_price) });
+  // Status aktif dicatat di DeviceRegistry (settle menolak device nonaktif); operator yang mengirim tx.
+  if (b.status !== undefined && b.status !== d.status) await operatorWrite('registry', 'setActive', [address, b.status === 'ACTIVE']);
   return hostDevice(must(await db().from('devices').update(patch).eq('address', address).select('*').single()));
 }
 
-/** GET /hosts/:address/devices — daftar box + ringkasan saldo payout host. */
-export async function hostDevices(rawAddress: string) {
-  const address = parse(zAddress, rawAddress);
+/** GET /hosts/me/devices — daftar box + saldo Rupiah host (login Google). */
+export async function hostDevices(req: Request) {
+  const { account: address } = await requireUser(req);
   await syncIfStale();
-  const [devices, settlements] = await Promise.all([
+  const [devices, settlements, [balance], withdrawals] = await Promise.all([
     db().from('devices').select('*').or(`host_address.eq.${address},pending_host_address.eq.${address}`).order('created_at', { ascending: false }).then(must),
     db().from('settlements').select('*, devices(name)').eq('host_address', address).order('created_at', { ascending: false }).then(must),
+    db().rpc('host_balance', { p_account: address }).then(must),
+    db().from('withdrawals').select('*').eq('account_id', address).order('created_at', { ascending: false }).limit(50).then(must),
   ]);
   const now = Date.now();
-  let pending = 0n;
-  let claimable = 0n;
-  let total = 0n;
-  for (const s of settlements) {
-    if (s.slashed) continue;
-    total += big(s.host_amount);
-    if (s.claimed) continue;
-    if (isClaimable(s, now)) claimable += big(s.host_amount);
-    else pending += big(s.host_amount);
-  }
   return {
     devices: devices.map(hostDevice),
-    summary: { pendingBalanceUsdc: pending.toString(), claimableBalanceUsdc: claimable.toString(), totalEarnedUsdc: total.toString() },
-    pendingPayouts: settlements.map((s) => ({
+    summary: {
+      totalEarnedIdr: String(balance?.earned ?? 0),
+      pendingIdr: String(balance?.pending ?? 0),
+      withdrawnIdr: String(balance?.withdrawn ?? 0),
+      availableIdr: String(balance?.available ?? 0),
+    },
+    payouts: settlements.map((s) => ({
       id: String(s.id),
       payoutIdOnchain: String(s.payout_id_onchain),
       campaignId: String(s.campaign_id),
       deviceAddress: s.device_address,
       venueName: (s.devices as { name: string } | null)?.name ?? null,
       plays: s.plays,
-      amountUsdc: String(s.host_amount),
+      amountIdr: String(s.host_amount),
       proofRoot: s.proof_root,
       unlockAt: iso(s.unlock_at),
       disputed: s.disputed,
       slashed: s.slashed,
-      claimed: s.claimed,
-      claimable: isClaimable(s, now),
+      unlocked: isUnlocked(s, now),
       txHash: s.tx_hash,
-      claimedTxHash: s.claimed_tx_hash,
     })),
+    withdrawals: withdrawals.map(withdrawalDto),
   };
+}
+
+export const withdrawalDto = (w: Tables<'withdrawals'>) => ({
+  id: String(w.id),
+  email: w.email,
+  amountIdr: String(w.amount_idr),
+  bankName: w.bank_name,
+  accountNumber: w.account_number,
+  accountHolder: w.account_holder,
+  status: w.status,
+  note: w.note,
+  createdAt: w.created_at,
+  processedAt: w.processed_at,
+});
+
+/** POST /withdrawals — host minta tarik saldo ke rekening (diproses manual admin). */
+export async function requestWithdrawal(req: Request) {
+  const s = await requireUser(req);
+  const b = parse(
+    z.object({
+      amountIdr: zIdr.refine((v) => v >= 10_000n, 'minimal Rp10.000'),
+      bankName: z.string().trim().min(2).max(60),
+      accountNumber: z.string().trim().regex(/^[0-9]{5,20}$/, 'nomor rekening angka 5-20 digit'),
+      accountHolder: z.string().trim().min(2).max(100),
+    }),
+    await readJson(req),
+  );
+  const { data, error } = await db().rpc('request_withdrawal', {
+    w: {
+      account_id: s.account,
+      email: s.email,
+      amount_idr: b.amountIdr.toString(),
+      bank_name: b.bankName,
+      account_number: b.accountNumber,
+      account_holder: b.accountHolder,
+    },
+  });
+  if (error?.message === 'INSUFFICIENT_BALANCE') {
+    throw new ApiError(409, 'INSUFFICIENT_BALANCE', 'Saldo tersedia tidak cukup.', JSON.parse(error.details || '{}'));
+  }
+  if (error) throw new ApiError(500, 'DB_ERROR', `Database error: ${error.message}`);
+  return withdrawalDto(data);
 }
 
 /** GET /public/stats — counter Landing Page, data real only. */

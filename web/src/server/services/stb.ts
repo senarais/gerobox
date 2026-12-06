@@ -1,7 +1,7 @@
 import 'server-only';
 import type { Address, Hex } from 'viem';
 import { z } from 'zod';
-import { isDeviceActiveOnchain, readDeviceOnchain } from '../chain/client';
+import { chain, isDeviceActiveOnchain, readDeviceOnchain } from '../chain/client';
 import { db, must, num } from '../db';
 import { env } from '../env';
 import { ApiError, nowSec, parse, ZERO_ADDRESS, ZERO_BYTES32, zAddress, zBytes32 } from '../http';
@@ -58,6 +58,28 @@ const zSignedLog = z.object({
 
 const address = (raw: string) => parse(zAddress, raw);
 
+const REGISTER_LEASE_SEC = 90; // > waktu konfirmasi tx Base Sepolia; cegah tx registerDevice ganda
+
+/**
+ * Operator mendaftarkan device ke DeviceRegistry atas nama host (host tidak punya wallet).
+ * Tx dikirim tanpa menunggu receipt; pairing-status membaca hostOf() sampai terdaftar.
+ */
+async function submitRegistration(device: string, host: string, signature: string) {
+  if (!must(await db().rpc('acquire_lease', { p_name: `register:${device}`, p_ttl_sec: REGISTER_LEASE_SEC }))) return;
+  try {
+    const { publicClient, walletClient, registry } = chain();
+    const { request } = await publicClient.simulateContract({
+      ...registry,
+      account: walletClient.account,
+      functionName: 'registerDevice',
+      args: [device as Address, host as Address, signature as Hex],
+    });
+    await walletClient.writeContract(request);
+  } catch (e) {
+    console.error('registerDevice gagal:', e);
+  }
+}
+
 /** GET /devices/:address/pairing-status — dipoll STB (3 detik) & Web Host (2 detik). */
 export async function pairingStatus(rawAddress: string) {
   const addr = address(rawAddress);
@@ -87,6 +109,8 @@ export async function pairingStatus(rawAddress: string) {
       );
     }
   }
+  // Retry otomatis bila tx sebelumnya gagal/hilang (lease mencegah kirim ganda).
+  if (!registered && d.pairing_signature && d.pending_host_address) await submitRegistration(addr, d.pending_host_address, d.pairing_signature);
   return { registered, hostAddress, registryAddress, signature: d.pairing_signature, edidHash: d.edid_hash, wifiBssidHash: d.wifi_bssid_hash };
 }
 
@@ -116,6 +140,7 @@ export async function pairingSignature(rawAddress: string, body: unknown) {
       .update({ pairing_signature: b.signature.toLowerCase(), edid_hash: b.edidHash, wifi_bssid_hash: b.wifiBssidHash })
       .eq('address', addr),
   );
+  await submitRegistration(addr, b.hostAddress, b.signature.toLowerCase());
   return { ok: true, device: addr, status: 'SIGNATURE_STORED' };
 }
 

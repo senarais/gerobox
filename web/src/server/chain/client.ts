@@ -59,12 +59,26 @@ export async function readCampaign(id: bigint): Promise<OnchainCampaign> {
 /** Tuple `CampaignEscrow.payouts(id)`. */
 export async function readPayout(id: bigint) {
   const { publicClient, escrow } = chain();
-  const [host, campaignId, amount, unlockAt, disputed, claimed] = (await publicClient.readContract({
+  const [host, campaignId, amount, unlockAt, disputed, slashed] = (await publicClient.readContract({
     ...escrow,
     functionName: 'payouts',
     args: [id],
   })) as [Address, bigint, bigint, bigint, boolean, boolean];
-  return { host, campaignId, amount, unlockAt, disputed, claimed };
+  return { host, campaignId, amount, unlockAt, disputed, slashed };
+}
+
+/**
+ * Operator (AGGREGATOR key) mengirim tx atas nama user: simulate -> write -> tunggu receipt.
+ * User tidak pernah memegang wallet; semua write on-chain lewat fungsi ini.
+ */
+export async function operatorWrite(target: 'registry' | 'escrow', functionName: string, args: unknown[], onSent?: (hash: Hex) => Promise<void>) {
+  const c = chain();
+  const { request } = await c.publicClient.simulateContract({ ...c[target], account: c.walletClient.account, functionName, args });
+  const hash = await c.walletClient.writeContract(request);
+  await onSent?.(hash);
+  const receipt = await c.publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== 'success') throw new Error(`tx ${functionName} revert: ${hash}`);
+  return { hash, receipt };
 }
 
 export async function isDeviceActiveOnchain(device: Address): Promise<boolean> {

@@ -19,12 +19,18 @@ const schema = z.object({
   SUPABASE_SCREENSHOT_BUCKET: z.string().default('screenshots'),
   SUPABASE_MEDIA_BUCKET: z.string().default('media'),
 
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 karakter'),
   ADMIN_API_KEY: z.string().min(16, 'ADMIN_API_KEY minimal 16 karakter'),
-  ADMIN_WALLETS: z
+  // Email Google yang boleh membuka panel admin.
+  ADMIN_EMAILS: z
     .string()
     .default('')
     .transform((v) => v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
+
+  // Midtrans Snap. Sandbox default; set MIDTRANS_PRODUCTION=true hanya untuk live.
+  MIDTRANS_SERVER_KEY: z.string().min(10, 'MIDTRANS_SERVER_KEY wajib (Midtrans dashboard > Settings > Access Keys)'),
+  MIDTRANS_PRODUCTION: bool.default(false),
+  // URL publik app untuk redirect setelah bayar. Kosong = origin request.
+  APP_URL: z.string().url().optional(),
   // Vercel Cron mengirim `Authorization: Bearer <CRON_SECRET>`.
   CRON_SECRET: z.string().min(16).optional(),
 
@@ -34,7 +40,6 @@ const schema = z.object({
   RPC_URL: z.string().url().optional(),
   NEXT_PUBLIC_DEVICE_REGISTRY_ADDRESS: address,
   NEXT_PUBLIC_CAMPAIGN_ESCROW_ADDRESS: address,
-  NEXT_PUBLIC_MOCK_USDC_ADDRESS: address,
   // Override verifyingContract domain EIP-712 PlayLog (default = DeviceRegistry sesuai PRD).
   PLAYLOG_VERIFYING_CONTRACT: z
     .string()
@@ -63,9 +68,10 @@ function load() {
     RPC_URL: e.RPC_URL ?? e.NEXT_PUBLIC_RPC_URL,
     DEVICE_REGISTRY_ADDRESS: e.NEXT_PUBLIC_DEVICE_REGISTRY_ADDRESS as Address,
     CAMPAIGN_ESCROW_ADDRESS: e.NEXT_PUBLIC_CAMPAIGN_ESCROW_ADDRESS as Address,
-    MOCK_USDC_ADDRESS: e.NEXT_PUBLIC_MOCK_USDC_ADDRESS as Address,
     PLAYLOG_VERIFYING_CONTRACT: (e.PLAYLOG_VERIFYING_CONTRACT ?? e.NEXT_PUBLIC_DEVICE_REGISTRY_ADDRESS) as Address,
     AGGREGATOR_PRIVATE_KEY: e.AGGREGATOR_PRIVATE_KEY as Hex,
+    MIDTRANS_API: e.MIDTRANS_PRODUCTION ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com',
+    MIDTRANS_SNAP: e.MIDTRANS_PRODUCTION ? 'https://app.midtrans.com' : 'https://app.sandbox.midtrans.com',
   };
 }
 

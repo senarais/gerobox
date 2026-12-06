@@ -1,12 +1,12 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
-import { parseEventLogs, type Address, type Hex } from 'viem';
+import { useSearchParams } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+import type { Hex } from 'viem';
 import { api } from '../lib/api';
-import { contracts, DEMO_MODE, errMsg, read, write, type Wallet } from '../lib/chain';
-import { CATEGORY_LABEL, countdown, fmtTime, hh, short, toMicro, usdc } from '../lib/format';
-import { ActionButton, Async, Badge, Hash, NeedWallet, Tx, useAsync, useNow } from '../ui';
+import { DEMO_MODE, errMsg } from '../lib/chain';
+import { CATEGORY_LABEL, fmtTime, hh, idr, short, toIdr } from '../lib/format';
+import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useUser, type User } from '../ui';
 
 interface Campaign {
   id: string;
@@ -26,77 +26,88 @@ interface Campaign {
   endsAt: string;
   status: string;
   txHash: string | null;
-  metadataPending: boolean;
   deviceAddresses?: string[];
   validPlays?: number;
 }
-type OnchainCampaign = readonly [Address, Hex, bigint, bigint, bigint, boolean];
+interface Payment {
+  orderId: string;
+  status: string;
+  midtransStatus: string | null;
+  grossIdr: string;
+  title: string;
+  campaignId: string | null;
+  txHash: string | null;
+  error: string | null;
+  createdAt: string;
+}
 
-const PENDING_SYNC = 'pending-campaign-sync';
 const statusBadge = (s: string) =>
   s === 'ACTIVE' ? <Badge kind="ok">Aktif</Badge> : s === 'PAUSED' ? <Badge kind="warn">Dijeda</Badge> : s === 'REJECTED' ? <Badge kind="err">Ditolak</Badge> : <Badge kind="">Selesai</Badge>;
 
-function useGrace() {
-  return useAsync(() => read<bigint>(contracts.escrow, 'SETTLE_GRACE_PERIOD'), []);
-}
+export const PAY_STATUS: Record<string, [string, 'ok' | 'warn' | 'err' | 'info' | '']> = {
+  PENDING: ['Menunggu pembayaran', 'warn'],
+  PAID: ['Lunas, mengaktifkan...', 'info'],
+  SUBMITTING: ['Lunas, mengaktifkan...', 'info'],
+  ACTIVE: ['Aktif', 'ok'],
+  FAILED_ONCHAIN: ['Lunas, aktivasi tertunda', 'err'],
+  NEEDS_REFUND: ['Slot penuh, menunggu refund', 'err'],
+  EXPIRED: ['Kedaluwarsa / dibatalkan', ''],
+};
 
-function WithdrawButton({ w, id, onchain, grace, reload }: { w: Wallet; id: string; onchain?: OnchainCampaign; grace?: bigint; reload: () => void }) {
-  const now = useNow(1000);
-  if (!onchain || grace === undefined) return null;
-  const openAt = Number(onchain[4] + grace) * 1000;
-  const remaining = onchain[2];
-  if (onchain[0].toLowerCase() !== w.address) return null;
-  if (remaining === 0n) return <span className="muted">Escrow kosong</span>;
-  if (now < openAt) return <button className="btn sm white" disabled>Tersedia dalam {countdown(openAt - now)}</button>;
-  return <ActionButton className="sm green" label="Withdraw Remaining" run={(sent) => write(w, contracts.escrow, 'withdrawRemaining', [BigInt(id)], sent)} onDone={reload} />;
-}
+const remaining = (c: Campaign) => BigInt(c.budget) - BigInt(c.spentAmount ?? '0');
 
 // ---------------- /advertiser ----------------
 export function AdvertiserList() {
-  return <NeedWallet>{(w) => <ListInner w={w} />}</NeedWallet>;
+  return <NeedUser>{(u) => <ListInner u={u} />}</NeedUser>;
 }
 
-function ListInner({ w }: { w: Wallet }) {
-  const grace = useGrace();
-  const bal = useAsync(() => read<bigint>(contracts.usdc, 'balanceOf', [w.address]), [w.address], 5000);
-  const s = useAsync(async () => {
-    const { campaigns } = await api<{ campaigns: Campaign[] }>(`/campaigns?advertiser=${w.address}`);
-    const onchain = await Promise.all(campaigns.map((c) => read<OnchainCampaign>(contracts.escrow, 'campaigns', [BigInt(c.id)])));
-    return campaigns.map((c, i) => ({ c, oc: onchain[i] }));
-  }, [w.address], 5000);
-  const pendingSync = sessionStorage.getItem(PENDING_SYNC);
+function ListInner({ u }: { u: User }) {
+  const order = useSearchParams().get('order');
+  const s = useAsync(() => api<{ campaigns: Campaign[] }>(`/campaigns?advertiser=${u.account}`).then((r) => r.campaigns), [u.account], 5000);
+  const pays = useAsync(() => api<{ payments: Payment[] }>('/payments').then((r) => r.payments.filter((p) => p.status !== 'ACTIVE')), [], 10000);
 
   return (
     <div className="stack">
       <div className="row between">
         <h1>Kampanye Saya</h1>
-        <div className="row">
-          <span className="badge info mono">Saldo {bal.data !== undefined ? usdc(bal.data) : '...'} USDC</span>
-          {DEMO_MODE && <ActionButton className="white" label="Faucet MockUSDC (Demo)" run={(sent) => write(w, contracts.usdc, 'faucet', [w.address, 100_000_000n], sent)} onDone={bal.reload} />}
-          <a className="btn" href="/advertiser/new">+ Buat Kampanye</a>
-        </div>
+        <a className="btn" href="/advertiser/new">+ Buat Kampanye</a>
       </div>
-      {pendingSync && <SyncRetry w={w} onDone={s.reload} />}
+      {order && <OrderTracker orderId={order} onActive={s.reload} />}
+      {pays.data && pays.data.length > 0 && (
+        <div className="card scroll">
+          <h3>Pembayaran</h3>
+          <table>
+            <thead><tr><th>Order</th><th>Kampanye</th><th>Nominal</th><th>Status</th></tr></thead>
+            <tbody>{pays.data.map((p) => (
+              <tr key={p.orderId}>
+                <td className="mono">{p.orderId}<br /><span className="muted">{fmtTime(p.createdAt)}</span></td>
+                <td>{p.title}</td>
+                <td className="mono">{idr(p.grossIdr)}</td>
+                <td><Badge kind={PAY_STATUS[p.status]?.[1] ?? ''}>{PAY_STATUS[p.status]?.[0] ?? p.status}</Badge></td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      )}
       <Async state={s} isEmpty={(d) => d.length === 0} empty={<><p>Belum ada kampanye.</p><a className="btn" href="/advertiser/new">Buat Kampanye Pertama</a></>}>
         {(rows) => (
           <>
             <div className="grid">
-              <div className="card y"><div className="muted">Kampanye Aktif</div><div className="big mono">{rows.filter((r) => r.c.status === 'ACTIVE').length}</div></div>
-              <div className="card g"><div className="muted">Total Tayang Valid</div><div className="big mono">{rows.reduce((t, r) => t + (r.c.validPlays ?? 0), 0)}</div></div>
-              <div className="card b"><div className="muted">Total Sisa Escrow</div><div className="big mono">{usdc(rows.reduce((t, r) => t + r.oc[2], 0n))} USDC</div></div>
+              <div className="card y"><div className="muted">Kampanye Aktif</div><div className="big mono">{rows.filter((c) => c.status === 'ACTIVE').length}</div></div>
+              <div className="card g"><div className="muted">Total Tayang Valid</div><div className="big mono">{rows.reduce((t, c) => t + (c.validPlays ?? 0), 0)}</div></div>
+              <div className="card b"><div className="muted">Total Sisa Anggaran</div><div className="big mono">{idr(rows.reduce((t, c) => t + remaining(c), 0n))}</div></div>
             </div>
             <div className="scroll"><table>
-              <thead><tr><th>ID & Materi</th><th>Target & Slot</th><th>Tayang Valid</th><th>Sisa Escrow / Budget</th><th>Status</th><th>Aksi</th></tr></thead>
-              <tbody>{rows.map(({ c, oc }) => {
-                const pct = Number((oc[2] * 100n) / (BigInt(c.budget) || 1n));
+              <thead><tr><th>ID & Materi</th><th>Target & Slot</th><th>Tayang Valid</th><th>Sisa / Anggaran</th><th>Status</th><th>Aksi</th></tr></thead>
+              <tbody>{rows.map((c) => {
+                const pct = Number((remaining(c) * 100n) / (BigInt(c.budget) || 1n));
                 return (
                   <tr key={c.id}>
-                    <td><b>#{c.id}</b> {c.title}<br /><Badge kind="info">{c.format === 'LBAR' ? 'Letter-L' : 'Fullscreen 15d'}</Badge>{c.metadataPending && <Badge kind="err">metadata belum sinkron</Badge>}</td>
+                    <td><b>#{c.id}</b> {c.title}<br /><Badge kind="info">{c.format === 'LBAR' ? 'Letter-L' : 'Fullscreen 15d'}</Badge></td>
                     <td>{c.deviceAddresses?.length ?? 0} layar · {c.slotTier === 'PRIME' ? 'Prime Time' : 'Reguler'}<br /><span className="mono">{hh(c.slotStartHour)} - {hh(c.slotEndHour)} · {c.slotsPerHour} slot/jam</span></td>
                     <td className="mono">{c.validPlays ?? 0}</td>
-                    <td><div className="progress"><div style={{ width: `${pct}%` }} /></div><span className="mono">{usdc(oc[2])} / {usdc(c.budget)}</span></td>
+                    <td><div className="progress"><div style={{ width: `${pct}%` }} /></div><span className="mono">{idr(remaining(c))} / {idr(c.budget)}</span></td>
                     <td>{statusBadge(c.status)}</td>
-                    <td className="stack"><a className="btn sm white" href={`/advertiser/campaigns/${c.id}`}>Detail & Bukti</a><WithdrawButton w={w} id={c.id} onchain={oc} grace={grace.data} reload={s.reload} /></td>
+                    <td><a className="btn sm white" href={`/advertiser/campaigns/${c.id}`}>Detail & Bukti</a></td>
                   </tr>
                 );
               })}</tbody>
@@ -108,15 +119,24 @@ function ListInner({ w }: { w: Wallet }) {
   );
 }
 
-/** Tx on-chain sukses tapi POST /campaigns gagal: ulangi sinkronisasi tanpa tx ganda. */
-function SyncRetry({ w, onDone }: { w: Wallet; onDone: () => void }) {
-  const payload = JSON.parse(sessionStorage.getItem(PENDING_SYNC)!);
+/** Setelah kembali dari Midtrans: cek status order sampai kampanye aktif. */
+function OrderTracker({ orderId, onActive }: { orderId: string; onActive: () => void }) {
+  const st = useAsync(() => api<Payment>(`/payments/${encodeURIComponent(orderId)}`), [orderId], 4000);
+  const p = st.data;
+  useEffect(() => {
+    if (p?.status === 'ACTIVE') onActive();
+  }, [p?.status, onActive]);
+  if (!p) return <div className="card">{st.error ? `Gagal cek order: ${errMsg(st.error)}` : 'Mengecek pembayaran...'}</div>;
+  const [label, kind] = PAY_STATUS[p.status] ?? [p.status, ''];
   return (
-    <div className="card r row between">
-      <span>Kampanye #{payload.onchainId} sudah on-chain tapi metadata belum tersimpan.</span>
-      <ActionButton className="white" label="Ulangi Sinkronisasi Metadata Kampanye"
-        run={async () => { await api('/campaigns', { wallet: w, body: payload }); sessionStorage.removeItem(PENDING_SYNC); }}
-        onDone={onDone} />
+    <div className={`card ${kind === 'ok' ? 'g' : kind === 'err' ? 'r' : 'y'} row between`}>
+      <span>
+        Order <span className="mono">{p.orderId}</span> · {p.title} · {idr(p.grossIdr)}
+      </span>
+      <span className="row">
+        <Badge kind={kind}>{label}</Badge>
+        {p.campaignId && <a className="btn sm white" href={`/advertiser/campaigns/${p.campaignId}`}>Lihat Kampanye #{p.campaignId}</a>}
+      </span>
     </div>
   );
 }
@@ -139,11 +159,10 @@ interface HourSlot { hour: number; isOpen: boolean; tier: 'REGULAR' | 'PRIME'; p
 interface Media { cid: string; mediaUrl: string; previewUrl: string; mediaHash: Hex; mediaType: 'VIDEO' | 'IMAGE'; sizeBytes: number }
 
 export function AdvertiserNew() {
-  return <NeedWallet>{(w) => <Wizard w={w} />}</NeedWallet>;
+  return <NeedUser>{() => <Wizard />}</NeedUser>;
 }
 
-function Wizard({ w }: { w: Wallet }) {
-  const router = useRouter();
+function Wizard() {
   const [step, setStep] = useState(1);
   const [filter, setFilter] = useState({ search: '', category: '', openAt: '', liveOnly: false });
   const [selected, setSelected] = useState<string[]>([]);
@@ -153,7 +172,7 @@ function Wizard({ w }: { w: Wallet }) {
   const [media, setMedia] = useState<Media | null>(null);
   const [format, setFormat] = useState<'FULLSCREEN' | 'LBAR'>('FULLSCREEN');
   const [title, setTitle] = useState('');
-  const [budget, setBudget] = useState('10');
+  const [budget, setBudget] = useState('50000');
   const [endsAt, setEndsAt] = useState(() => toLocalInput(Date.now() + 3600_000));
 
   const q = new URLSearchParams({ status: 'ACTIVE' });
@@ -195,50 +214,39 @@ function Wizard({ w }: { w: Wallet }) {
     else setRange([range[0], h]);
   };
 
-  const budgetMicro = (() => { try { return BigInt(toMicro(budget)); } catch { return 0n; } })();
-  const endsAtSec = Math.floor(new Date(endsAt).getTime() / 1000);
-  const balance = useAsync(() => read<bigint>(contracts.usdc, 'balanceOf', [w.address]), [w.address, step], step === 3 ? 4000 : undefined);
-  const allowance = useAsync(() => read<bigint>(contracts.usdc, 'allowance', [w.address, contracts.escrow.address]), [w.address, step], step === 3 ? 4000 : undefined);
+  const budgetIdr = toIdr(budget);
+  const endsAtMs = new Date(endsAt).getTime();
+  const step3Ok = rangeOk && media && budgetIdr >= 10_000n && budgetIdr >= pricePerPlay && pricePerPlay > 0n && endsAtMs > Date.now() + 10 * 60_000 && title.trim();
 
-  const step3Ok = rangeOk && media && budgetMicro >= pricePerPlay && pricePerPlay > 0n && endsAtSec > Date.now() / 1000 && title.trim();
-
-  async function createCampaign(sent: (h: Hex) => void) {
-    const { hash, receipt } = await write(w, contracts.escrow, 'createCampaign', [media!.mediaHash, budgetMicro, pricePerPlay, BigInt(endsAtSec)], sent);
-    const [ev] = parseEventLogs({ abi: contracts.escrow.abi, logs: receipt.logs, eventName: 'CampaignCreated' }) as unknown as { args: { campaignId: bigint } }[];
-    const payload = {
-      onchainId: ev.args.campaignId.toString(),
-      advertiser: w.address,
-      title: title.trim(),
-      mediaCid: media!.cid,
-      mediaUrl: media!.mediaUrl,
-      mediaHash: media!.mediaHash,
-      mediaType: media!.mediaType,
-      format,
-      durationSec: 15,
-      slotTier: tier,
-      slotStartHour: range![0],
-      slotEndHour: range![1],
-      slotsPerHour,
-      pricePerPlay: pricePerPlay.toString(),
-      budget: budgetMicro.toString(),
-      endsAt: new Date(endsAtSec * 1000).toISOString(),
-      deviceAddresses: selected,
-      txHash: hash,
-    };
-    try {
-      await api('/campaigns', { wallet: w, body: payload });
-    } catch (e) {
-      sessionStorage.setItem(PENDING_SYNC, JSON.stringify(payload));
-      throw new Error(`Kampanye #${payload.onchainId} sudah terkunci on-chain, tapi sinkronisasi metadata gagal: ${errMsg(e)}. Ulangi dari halaman Kampanye Saya.`);
-    }
-    router.push(`/advertiser/campaigns/${payload.onchainId}`);
+  /** Simpan draft + buat order Midtrans, lalu pindah ke halaman pembayaran Snap (sandbox). */
+  async function payAndCreate() {
+    const r = await api<{ orderId: string; redirectUrl: string }>('/campaigns', {
+      body: {
+        title: title.trim(),
+        mediaCid: media!.cid,
+        mediaUrl: media!.mediaUrl,
+        mediaHash: media!.mediaHash,
+        mediaType: media!.mediaType,
+        format,
+        durationSec: 15,
+        slotTier: tier,
+        slotStartHour: range![0],
+        slotEndHour: range![1],
+        slotsPerHour,
+        pricePerPlay: pricePerPlay.toString(),
+        budget: budgetIdr.toString(),
+        endsAt: new Date(endsAtMs).toISOString(),
+        deviceAddresses: selected,
+      },
+    });
+    window.location.href = r.redirectUrl;
   }
 
   return (
     <div className="stack">
       <h1>Buat Kampanye</h1>
       <div className="steps">
-        {['1. Pilih Layar & Slot Jam', '2. Upload Media & Format', '3. Anggaran & Escrow'].map((t, i) => (
+        {['1. Pilih Layar & Slot Jam', '2. Upload Media & Format', '3. Anggaran & Pembayaran'].map((t, i) => (
           <span key={t} className={step === i + 1 ? 'on' : ''}>{t}</span>
         ))}
       </div>
@@ -265,7 +273,7 @@ function Wizard({ w }: { w: Wallet }) {
                     <td><b>{x.name}</b><br /><span className="muted">{CATEGORY_LABEL[x.category]} · {x.locationLabel}</span></td>
                     <td><Badge kind={x.online ? 'ok' : 'err'}>{x.online ? 'Online' : 'Offline'}</Badge> <Badge kind={x.hdmiConnected ? 'ok' : 'err'}>{x.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
                     <td className="mono">{hh(x.openHour)} - {hh(x.closeHour % 24)}</td>
-                    <td className="mono">R ${usdc(x.regularPrice)} · P ${usdc(x.primePrice)}</td>
+                    <td className="mono">R {idr(x.regularPrice)} · P {idr(x.primePrice)}</td>
                     <td className="mono">R {x.availableSlotsSummary.regularAvailable} · P {x.availableSlotsSummary.primeAvailable}</td>
                   </tr>))}</tbody>
               </table></div>
@@ -303,7 +311,7 @@ function Wizard({ w }: { w: Wallet }) {
                   <div className="field"><label htmlFor="sp">Slot per jam (1-{maxBuy})</label>
                     <input id="sp" type="number" min={1} max={maxBuy} value={slotsPerHour} onChange={(e) => setSlotsPerHour(Math.max(1, Math.min(maxBuy, +e.target.value)))} /></div>
                   <button className="btn sm pink" onClick={() => setSlotsPerHour(maxBuy)}>Borong Penuh (Full Share-of-Voice)</button>
-                  <span className="mono">Tarif terkunci: ${usdc(pricePerPlay)} / tayang</span>
+                  <span className="mono">Tarif terkunci: {idr(pricePerPlay)} / tayang</span>
                   {priceMismatch && <Badge kind="warn">Tarif layar berbeda, dipakai tarif tertinggi</Badge>}
                 </div>
               )}
@@ -317,8 +325,8 @@ function Wizard({ w }: { w: Wallet }) {
         <div className="grid">
           <div className="card stack">
             <div className="field"><label htmlFor="t">Judul Kampanye</label><input id="t" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
-            <MediaUploader w={w} onUploaded={setMedia} />
-            {media && <div className="mono muted">CID {short(media.cid, 8)} · mediaHash <Hash v={media.mediaHash} /> · {(media.sizeBytes / 1024).toFixed(0)} KB</div>}
+            <MediaUploader onUploaded={setMedia} />
+            {media && <div className="muted">Materi terunggah · {(media.sizeBytes / 1024).toFixed(0)} KB</div>}
             <div className="row">
               <b>Format:</b>
               <button className={`btn sm ${format === 'FULLSCREEN' ? 'black' : 'white'}`} onClick={() => setFormat('FULLSCREEN')}>Fullscreen 15d</button>
@@ -336,40 +344,25 @@ function Wizard({ w }: { w: Wallet }) {
       {step === 3 && (
         <div className="grid">
           <div className="card stack">
-            <div className="field"><label htmlFor="b">Total Anggaran (USDC)</label><input id="b" className="mono" value={budget} onChange={(e) => setBudget(e.target.value)} /></div>
+            <div className="field"><label htmlFor="b">Total Anggaran (Rupiah, min Rp10.000)</label><input id="b" className="mono" inputMode="numeric" value={budget} onChange={(e) => setBudget(e.target.value)} /></div>
             <div className="field"><label htmlFor="e">Berakhir</label><input id="e" type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></div>
             {DEMO_MODE && (
               <div className="row">
-                {[['+10 Menit', 600_000], ['+1 Jam', 3600_000], ['+1 Hari', 86_400_000]].map(([l, ms]) => (
+                {[['+15 Menit', 900_000], ['+1 Jam', 3600_000], ['+1 Hari', 86_400_000]].map(([l, ms]) => (
                   <button key={l} className="btn sm white" onClick={() => setEndsAt(toLocalInput(Date.now() + (ms as number)))}>{l}</button>
                 ))}
               </div>
             )}
-            {balance.data !== undefined && balance.data < budgetMicro && (
-              <ActionButton className="white" label="Ambil 100 MockUSDC (Faucet)" run={(sent) => write(w, contracts.usdc, 'faucet', [w.address, 100_000_000n], sent)} onDone={balance.reload} />
-            )}
-            <ActionButton
-              label={allowance.data !== undefined && allowance.data >= budgetMicro ? 'A. Approve MockUSDC (selesai)' : 'A. Approve MockUSDC'}
-              disabled={!step3Ok || (allowance.data !== undefined && allowance.data >= budgetMicro)}
-              run={(sent) => write(w, contracts.usdc, 'approve', [contracts.escrow.address, budgetMicro], sent)}
-              onDone={allowance.reload}
-            />
-            <ActionButton
-              className="black"
-              label="B. Buat Kampanye & Kunci Escrow"
-              disabled={!step3Ok || allowance.data === undefined || allowance.data < budgetMicro || (balance.data ?? 0n) < budgetMicro}
-              run={createCampaign}
-            />
+            <ActionButton className="black" label={`Bayar ${idr(budgetIdr)} via Midtrans`} disabled={!step3Ok} run={payAndCreate} />
             <button className="btn white" onClick={() => setStep(2)}>Kembali</button>
           </div>
           <div className="card y stack">
             <h3>Ringkasan Biaya</h3>
             <div>{selected.length} box · {tier === 'PRIME' ? 'Prime Time' : 'Reguler'} · <span className="mono">{range ? `${hh(range[0])} - ${hh(range[1])}` : '-'}</span> · {slotsPerHour} slot/jam</div>
             <div>Format: {format === 'LBAR' ? 'Letter-L' : 'Fullscreen 15d'}</div>
-            <div className="mono">pricePerPlay ${usdc(pricePerPlay)} · Budget ${usdc(budgetMicro)}</div>
-            <div className="mono">Estimasi maks tayang: {pricePerPlay > 0n ? (budgetMicro / pricePerPlay).toString() : '-'}</div>
-            <div className="mono">Saldo: {balance.data !== undefined ? usdc(balance.data) : '...'} USDC · Allowance: {allowance.data !== undefined ? usdc(allowance.data) : '...'}</div>
-            <p className="muted">Dana terkunci di smart contract escrow dan hanya berkurang saat iklan selesai tayang dan lolos verifikasi.</p>
+            <div className="mono">Tarif {idr(pricePerPlay)} / tayang · Anggaran {idr(budgetIdr)}</div>
+            <div className="mono">Estimasi maks tayang: {pricePerPlay > 0n ? (budgetIdr / pricePerPlay).toString() : '-'}</div>
+            <p className="muted">Bayar lewat Midtrans (QRIS, VA, e-wallet, kartu). Anggaran hanya terpakai untuk tayangan yang lolos verifikasi; setiap tagihan tercatat sebagai bukti yang tidak bisa diubah.</p>
           </div>
         </div>
       )}
@@ -383,7 +376,7 @@ function toLocalInput(ms: number) {
 }
 
 /** Upload ke POST /media dengan progress (XHR) dan validasi 20 MB di klien. */
-function MediaUploader({ w, onUploaded }: { w: Wallet; onUploaded: (m: Media) => void }) {
+function MediaUploader({ onUploaded }: { onUploaded: (m: Media) => void }) {
   const [pct, setPct] = useState<number | null>(null);
   const [err, setErr] = useState('');
   // Alur 3 langkah: minta signed URL -> unggah langsung ke Supabase Storage (lewati batas body 4.5 MB Vercel)
@@ -395,7 +388,7 @@ function MediaUploader({ w, onUploaded }: { w: Wallet; onUploaded: (m: Media) =>
     if (!['video/mp4', 'video/webm', 'image/jpeg', 'image/png'].includes(file.type)) return setErr('Format harus MP4, WebM, JPG, atau PNG.');
     try {
       setPct(0);
-      const up = await api<{ path: string; signedUrl: string }>('/media/upload-url', { wallet: w, body: { mimeType: file.type, size: file.size } });
+      const up = await api<{ path: string; signedUrl: string }>('/media/upload-url', { body: { mimeType: file.type, size: file.size } });
       await new Promise<void>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open('PUT', up.signedUrl);
@@ -406,7 +399,7 @@ function MediaUploader({ w, onUploaded }: { w: Wallet; onUploaded: (m: Media) =>
         xhr.onerror = () => reject(new Error('Upload gagal (jaringan).'));
         xhr.send(file);
       });
-      onUploaded(await api<Media>('/media/finalize', { wallet: w, body: { path: up.path, mimeType: file.type, filename: file.name } }));
+      onUploaded(await api<Media>('/media/finalize', { body: { path: up.path, mimeType: file.type, filename: file.name } }));
     } catch (e) {
       setErr(errMsg(e));
     } finally {
@@ -442,17 +435,16 @@ function TvPreview({ media, format }: { media: Media | null; format: 'FULLSCREEN
 // ---------------- /advertiser/campaigns/:id ----------------
 interface Stats {
   campaign: Campaign;
-  totals: { validPlays: number; rejectedPlays: number; spentUsdc: string; remainingBudgetUsdc: string };
+  totals: { validPlays: number; rejectedPlays: number; spentIdr: string; remainingBudgetIdr: string };
   hourlyPlays: { hour: number; validPlays: number; rejectedPlays: number }[];
-  byDevice: { deviceAddress: string; venueName: string; locationLabel: string; validPlays: number; rejectedPlays: number; hdmiConnected: boolean; online: boolean; spentUsdc: string; lastPlayedAt: number | null }[];
+  byDevice: { deviceAddress: string; venueName: string; locationLabel: string; validPlays: number; rejectedPlays: number; hdmiConnected: boolean; online: boolean; spentIdr: string; lastPlayedAt: number | null }[];
   screenshots: { id: string; deviceAddress: string; venueName: string; url: string; sha256: string; nonce: string | null; capturedAt: string }[];
-  settlements: { payoutIdOnchain: string; deviceAddress: string; plays: number; amountUsdc: string; proofRoot: string; unlockAt: string; disputed: boolean; slashed: boolean; claimed: boolean; txHash: string }[];
+  settlements: { payoutIdOnchain: string; deviceAddress: string; plays: number; amountIdr: string; proofRoot: string; unlockAt: string; disputed: boolean; slashed: boolean; txHash: string }[];
 }
 
 export function AdvertiserDetail({ id }: { id: string }) {
   const s = useAsync(() => api<Stats>(`/campaigns/${id}/stats`), [id], 5000);
-  const oc = useAsync(() => read<OnchainCampaign>(contracts.escrow, 'campaigns', [BigInt(id)]), [id], 5000);
-  const grace = useGrace();
+  const { user } = useUser();
   return (
     <Async state={s}>
       {(d) => {
@@ -469,22 +461,17 @@ export function AdvertiserDetail({ id }: { id: string }) {
               <h1>#{c.id} · {c.title}</h1>
               <div className="row">
                 {statusBadge(c.status)}
-                <a className="btn sm white" href={c.mediaUrl} target="_blank" rel="noreferrer">Materi IPFS</a>
-                <NeedWallet>{(w) => (
-                  <>
-                    {oc.data && oc.data[0].toLowerCase() === w.address && (
-                      <ActionButton className="sm white" label={oc.data[5] ? 'Jeda Kampanye' : 'Aktifkan Kampanye'}
-                        run={(sent) => write(w, contracts.escrow, 'setActive', [BigInt(c.id), !oc.data![5]], sent)} onDone={oc.reload} />
-                    )}
-                    <WithdrawButton w={w} id={c.id} onchain={oc.data} grace={grace.data} reload={oc.reload} />
-                  </>
-                )}</NeedWallet>
+                <a className="btn sm white" href={c.mediaUrl} target="_blank" rel="noreferrer">Materi Iklan</a>
+                {user && user.account === c.advertiser && (c.status === 'ACTIVE' || c.status === 'PAUSED') && (
+                  <ActionButton className="sm white" label={c.status === 'ACTIVE' ? 'Jeda Kampanye' : 'Aktifkan Kampanye'}
+                    run={() => api(`/campaigns/${c.id}`, { method: 'PATCH', body: { active: c.status !== 'ACTIVE' } })} onDone={s.reload} />
+                )}
               </div>
             </div>
             <div className="grid">
               <div className="card g"><div className="muted">Tayang Valid</div><div className="big mono">{d.totals.validPlays}</div></div>
               <div className={`card ${d.totals.rejectedPlays > 0 ? 'r' : ''}`}><div className="muted">Log Ditolak</div><div className="big mono">{d.totals.rejectedPlays}</div></div>
-              <div className="card y"><div className="muted">Escrow Terpakai / Sisa</div><div className="big mono">{usdc(d.totals.spentUsdc)} / {oc.data ? usdc(oc.data[2]) : usdc(d.totals.remainingBudgetUsdc)}</div></div>
+              <div className="card y"><div className="muted">Anggaran Terpakai / Sisa</div><div className="big mono">{idr(d.totals.spentIdr)} / {idr(d.totals.remainingBudgetIdr)}</div></div>
               <div className="card b"><div className="muted">Bukti Screenshot</div><div className="big mono">{d.screenshots.length}</div></div>
             </div>
 
@@ -501,18 +488,18 @@ export function AdvertiserDetail({ id }: { id: string }) {
             <div className="card scroll">
               <h3>Kinerja per Box</h3>
               <table>
-                <thead><tr><th>Venue</th><th>Status</th><th>Valid</th><th>Ditolak</th><th>Biaya (USDC)</th><th>Tayang Terakhir</th></tr></thead>
+                <thead><tr><th>Venue</th><th>Status</th><th>Valid</th><th>Ditolak</th><th>Biaya</th><th>Tayang Terakhir</th></tr></thead>
                 <tbody>{d.byDevice.map((b) => (
                   <tr key={b.deviceAddress}>
                     <td><b>{b.venueName}</b><br /><span className="muted">{b.locationLabel}</span></td>
                     <td><Badge kind={b.online ? 'ok' : 'err'}>{b.online ? 'Online' : 'Offline'}</Badge> <Badge kind={b.hdmiConnected ? 'ok' : 'err'}>{b.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
-                    <td className="mono">{b.validPlays}</td><td className="mono">{b.rejectedPlays}</td><td className="mono">{usdc(b.spentUsdc)}</td><td>{fmtTime(b.lastPlayedAt)}</td>
+                    <td className="mono">{b.validPlays}</td><td className="mono">{b.rejectedPlays}</td><td className="mono">{idr(b.spentIdr)}</td><td>{fmtTime(b.lastPlayedAt)}</td>
                   </tr>))}</tbody>
               </table>
             </div>
 
             <div className="card">
-              <h3>Galeri Screenshot Bukti Tayang (PixelCopy)</h3>
+              <h3>Galeri Screenshot Bukti Tayang</h3>
               {d.screenshots.length === 0 ? <div className="state">Belum ada screenshot. Screenshot pertama muncul di tayangan pertama tiap box.</div> : (
                 <div className="gallery">{d.screenshots.map((sh) => (
                   <figure key={sh.id}>
@@ -528,15 +515,15 @@ export function AdvertiserDetail({ id }: { id: string }) {
             </div>
 
             <div className="card scroll">
-              <h3>Riwayat Settlement On-Chain</h3>
-              {d.settlements.length === 0 ? <div className="state">Belum ada settlement.</div> : (
+              <h3>Riwayat Tagihan (tercatat di blockchain)</h3>
+              {d.settlements.length === 0 ? <div className="state">Belum ada tagihan.</div> : (
                 <table>
-                  <thead><tr><th>Payout</th><th>Box</th><th>Tayang</th><th>USDC Host</th><th>proofRoot</th><th>Status</th><th>Tx</th></tr></thead>
+                  <thead><tr><th>No.</th><th>Box</th><th>Tayang</th><th>Bagian Host</th><th>Kode Bukti</th><th>Status</th><th>Catatan Permanen</th></tr></thead>
                   <tbody>{d.settlements.map((x) => (
                     <tr key={x.payoutIdOnchain}>
-                      <td className="mono">#{x.payoutIdOnchain}</td><td className="mono">{short(x.deviceAddress)}</td><td className="mono">{x.plays}</td><td className="mono">{usdc(x.amountUsdc)}</td>
+                      <td className="mono">#{x.payoutIdOnchain}</td><td className="mono">{short(x.deviceAddress)}</td><td className="mono">{x.plays}</td><td className="mono">{idr(x.amountIdr)}</td>
                       <td><Hash v={x.proofRoot} /></td>
-                      <td>{x.slashed ? <Badge kind="err">Slashed</Badge> : x.claimed ? <Badge kind="ok">Claimed</Badge> : x.disputed ? <Badge kind="err">Dispute</Badge> : <Badge kind="warn">Pending</Badge>}</td>
+                      <td>{x.slashed ? <Badge kind="err">Dibatalkan</Badge> : x.disputed ? <Badge kind="err">Dalam Sengketa</Badge> : <Badge kind="warn">Masa Verifikasi</Badge>}</td>
                       <td><Tx hash={x.txHash} /></td>
                     </tr>))}</tbody>
                 </table>

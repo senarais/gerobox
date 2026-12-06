@@ -1,0 +1,19 @@
+{
+  "chainId": 84532,
+  "contracts": {
+    "CampaignEscrow": "0xae60c38BF68f522C65f8a92c5E12017817d79F51",
+    "DeviceRegistry": "0x18B32D450a23c518E2fA19490049B216ee9833B7"
+  },
+  "deployedAt": "1796540604",
+  "network": "base-sepolia",
+  "params": {
+    "challengeWindowSec": 30,
+    "feeBps": 2000,
+    "hostBps": 8000,
+    "settleGracePeriodSec": 60
+  },
+  "roles": {
+    "admin": "0x0a17D1Ed4284A361654437AaC56E2c67839a70af",
+    "aggregator": "0x0a17D1Ed4284A361654437AaC56E2c67839a70af"
+  }
+}

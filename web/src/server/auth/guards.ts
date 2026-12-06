@@ -1,19 +1,14 @@
 import 'server-only';
 import { timingSafeEqual } from 'node:crypto';
-import { isAddress } from 'viem';
 import { env } from '../env';
 import { ApiError } from '../http';
-import { verifyJwt } from './siwe';
+import { sessionFromToken, type Session } from './session';
 
-export interface Caller {
-  /** Alamat wallet terautentikasi (lowercase); undefined untuk admin via API key. */
-  wallet?: string;
-  isAdmin: boolean;
-}
+export type { Session };
 
 async function bearer(req: Request) {
   const h = req.headers.get('authorization');
-  return h?.startsWith('Bearer ') ? verifyJwt(h.slice(7)) : null;
+  return h?.startsWith('Bearer ') ? sessionFromToken(h.slice(7)) : null;
 }
 
 function safeEqual(given: string | null, expected: string) {
@@ -25,25 +20,23 @@ function safeEqual(given: string | null, expected: string) {
 
 const adminKeyOk = (req: Request) => safeEqual(req.headers.get('x-admin-api-key'), env().ADMIN_API_KEY);
 
-/** Host & Advertiser: JWT SIWE, atau header `x-wallet-address` saat DEMO_MODE (PRD Backend §3.1). */
-export async function requireWallet(req: Request): Promise<{ wallet: string; isAdmin: boolean }> {
-  const jwt = await bearer(req);
-  if (jwt) return { wallet: jwt.address, isAdmin: jwt.role === 'ADMIN' };
-  const demo = req.headers.get('x-wallet-address');
-  if (env().DEMO_MODE && demo && isAddress(demo, { strict: false })) return { wallet: demo.toLowerCase(), isAdmin: false };
-  throw new ApiError(401, 'UNAUTHORIZED', 'Butuh Authorization: Bearer <jwt> (SIWE).');
+/** Host & Advertiser: access token Supabase (login Google). */
+export async function requireUser(req: Request): Promise<Session> {
+  const s = await bearer(req);
+  if (s) return s;
+  throw new ApiError(401, 'UNAUTHORIZED', 'Silakan masuk dengan Google.');
 }
 
-/** Admin: `x-admin-api-key` ATAU JWT dengan address ∈ ADMIN_WALLETS. Tetap ketat walau DEMO_MODE. */
-export async function requireAdmin(req: Request): Promise<Caller> {
-  if (adminKeyOk(req)) return { isAdmin: true };
-  const jwt = await bearer(req);
-  if (jwt?.role === 'ADMIN') return { wallet: jwt.address, isAdmin: true };
-  throw new ApiError(403, 'FORBIDDEN', 'Endpoint admin butuh x-admin-api-key atau JWT wallet admin.');
+/** Admin: `x-admin-api-key` (script/cron) ATAU login Google dengan email ∈ ADMIN_EMAILS. */
+export async function requireAdmin(req: Request): Promise<{ email?: string }> {
+  if (adminKeyOk(req)) return {};
+  const s = await bearer(req);
+  if (s?.isAdmin) return { email: s.email };
+  throw new ApiError(403, 'FORBIDDEN', 'Endpoint admin butuh akun Google admin atau x-admin-api-key.');
 }
 
 export async function isAdminRequest(req: Request): Promise<boolean> {
-  return adminKeyOk(req) || (await bearer(req))?.role === 'ADMIN';
+  return adminKeyOk(req) || !!(await bearer(req))?.isAdmin;
 }
 
 /** Vercel Cron (`Authorization: Bearer <CRON_SECRET>`) atau admin. */

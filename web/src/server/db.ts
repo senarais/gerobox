@@ -31,7 +31,7 @@ export function must<R extends { data: unknown; error: PostgrestError | null }>(
 /**
  * Kolom BIGINT dikembalikan PostgREST sebagai JSON number. Nilai di atas 2^53 akan kehilangan presisi,
  * jadi ditolak keras alih-alih dibulatkan diam-diam.
- * shortcut: micro-USDC realistis << 2^53 (9 miliar USDC); bila perlu > itu, select kolom dengan cast `::text`.
+ * shortcut: nominal Rupiah realistis << 2^53; bila perlu > itu, select kolom dengan cast `::text`.
  */
 export function big(v: number | string | null | undefined): bigint {
   if (v === null || v === undefined) return 0n;

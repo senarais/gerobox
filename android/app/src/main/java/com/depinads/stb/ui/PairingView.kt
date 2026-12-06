@@ -123,7 +123,7 @@ class PairingView(
         leftCol.addView(codeValue)
 
         val addrText = TextView(context).apply {
-            text = "Device ${shortAddress(deviceAddress)}"
+            text = "ID Box ${shortAddress(deviceAddress)}"
             setTextColor(TvColors.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.MONOSPACE
@@ -148,7 +148,7 @@ class PairingView(
         rightCol.addView(createSignalRule(context, widthDp = 48))
 
         val title = TextView(context).apply {
-            text = "Daftarkan layar ke wallet host"
+            text = "Daftarkan layar ke akun Host"
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
             typeface = Typeface.DEFAULT_BOLD
@@ -157,9 +157,9 @@ class PairingView(
         rightCol.addView(title)
 
         val steps = listOf(
-            "1. Buka Dashboard Host di HP dan hubungkan wallet.",
-            "2. Scan QR di samping, lalu isi lokasi dan jam buka usaha.",
-            "3. Konfirmasi pendaftaran di wallet HP.",
+            "1. Buka Dashboard Host di HP dan masuk dengan akun Google.",
+            "2. Pilih Pasang Box, scan QR di samping, lalu isi lokasi dan jam buka usaha.",
+            "3. Biarkan box menyala. Pendaftaran selesai otomatis.",
         )
         steps.forEach { step ->
             val tv = TextView(context).apply {
@@ -300,10 +300,10 @@ class PairingView(
         val host = status.hostAddress
         if (!host.isNullOrBlank()) {
             if (signedForHost.equals(host, ignoreCase = true)) {
-                statusText.text = "Menunggu konfirmasi transaksi on-chain..."
+                statusText.text = "Mendaftarkan box, mohon tunggu..."
                 return
             }
-            statusText.text = "Host terhubung (${shortAddress(host)}). Menandatangani identitas box..."
+            statusText.text = "Host terhubung. Mengirim identitas box..."
             val registry = status.registryAddress?.takeIf { it.isNotBlank() } ?: prefs.registryAddress
             val submitted = withContext(Dispatchers.IO) {
                 val sig = signer.signPairing(
@@ -322,9 +322,9 @@ class PairingView(
             }
             if (submitted) {
                 signedForHost = host
-                statusText.text = "Menunggu konfirmasi transaksi on-chain..."
+                statusText.text = "Mendaftarkan box, mohon tunggu..."
             } else {
-                statusText.text = "Gagal kirim signature pairing. Mencoba ulang..."
+                statusText.text = "Gagal menghubungi server. Mencoba ulang..."
             }
         } else {
             statusText.text = "Menunggu scan dari Host..."

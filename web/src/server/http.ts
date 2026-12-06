@@ -28,11 +28,11 @@ export const zBytes32 = z
   .regex(/^0x[0-9a-fA-F]{64}$/, 'harus 0x + 64 hex')
   .transform((v) => v.toLowerCase() as `0x${string}`);
 
-/** Nilai micro-USDC sebagai string integer (Konvensi Wajib #2). */
-export const zMicroUsdc = z
+/** Nominal Rupiah (bilangan bulat) sebagai string/number. */
+export const zIdr = z
   .union([z.string(), z.number()])
   .transform((v) => String(v))
-  .refine((v) => /^\d{1,18}$/.test(v), 'harus string integer micro-USDC')
+  .refine((v) => /^\d{1,18}$/.test(v), 'harus bilangan bulat Rupiah')
   .transform((v) => BigInt(v));
 
 export const zHour = z.coerce.number().int().min(0).max(23);

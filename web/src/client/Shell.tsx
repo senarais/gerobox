@@ -3,13 +3,10 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import type { Hex } from 'viem';
-import { getToken, siweLogin } from './lib/api';
-import { CHAIN_ID, connectDev, connectInjected, errMsg, type Wallet } from './lib/chain';
-import { short } from './lib/format';
-import { WalletCtx } from './ui';
-
-const DEV_KEY = 'dev-wallet-pk';
+import { api } from './lib/api';
+import { signInWithGoogle, signOut, supabase } from './lib/auth';
+import { errMsg } from './lib/chain';
+import { UserCtx, type User } from './ui';
 
 const NAV = [
   ['/host', 'Host'],
@@ -20,53 +17,27 @@ const NAV = [
   ['/admin', 'Admin'],
 ] as const;
 
-function WalletBox({ wallet, setWallet }: { wallet: Wallet | null; setWallet: (w: Wallet | null) => void }) {
+function AccountBox({ user, ready }: { user: User | null; ready: boolean }) {
   const [err, setErr] = useState('');
-  const [, force] = useState(0);
-  const dev = () => {
-    const pk = window.prompt('Private key dev wallet (0x...). Mis. akun Anvil/testnet. JANGAN pakai kunci asli.');
-    if (!pk) return;
-    try {
-      setWallet(connectDev(pk.trim() as Hex));
-      sessionStorage.setItem(DEV_KEY, pk.trim());
-    } catch (e) {
-      setErr(errMsg(e));
-    }
-  };
-  if (!wallet)
+  if (!ready) return null;
+  if (!user)
     return (
       <div className="row">
-        <button className="btn black" onClick={() => connectInjected().then(setWallet).catch((e) => setErr(errMsg(e)))}>
-          Connect Wallet
-        </button>
-        <button className="btn white" onClick={dev}>
-          Dev Wallet
+        <button className="btn black" onClick={() => signInWithGoogle().catch((e) => setErr(errMsg(e)))}>
+          Masuk dengan Google
         </button>
         {err && <span className="badge err">{err}</span>}
       </div>
     );
   return (
     <div className="row">
-      <span className="badge info mono">
-        {short(wallet.address)} · {wallet.kind} · chain {CHAIN_ID}
+      <span className="badge info">
+        {user.email}
+        {user.isAdmin ? ' · admin' : ''}
       </span>
-      {getToken(wallet.address) ? (
-        <span className="badge ok">SIWE</span>
-      ) : (
-        <button className="btn sm white" onClick={() => siweLogin(wallet).then(() => force((x) => x + 1)).catch((e) => setErr(errMsg(e)))}>
-          Login SIWE
-        </button>
-      )}
-      <button
-        className="btn sm red"
-        onClick={() => {
-          sessionStorage.removeItem(DEV_KEY);
-          setWallet(null);
-        }}
-      >
-        Putus
+      <button className="btn sm white" onClick={() => signOut()}>
+        Keluar
       </button>
-      {err && <span className="badge err">{err}</span>}
     </div>
   );
 }
@@ -74,13 +45,23 @@ function WalletBox({ wallet, setWallet }: { wallet: Wallet | null; setWallet: (w
 export default function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    const pk = sessionStorage.getItem(DEV_KEY);
-    if (pk) setWallet(connectDev(pk as Hex));
+    // Sesi Supabase (termasuk token dari redirect OAuth Google) -> profil akun dari backend.
+    const load = (hasSession: boolean) =>
+      (hasSession ? api<User>('/me').catch(() => null) : Promise.resolve(null)).then((u) => {
+        setUser(u);
+        setReady(true);
+      });
+    void supabase().auth.getSession().then(({ data }) => load(!!data.session));
+    const { data } = supabase().auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') void load(!!session);
+    });
+    return () => data.subscription.unsubscribe();
   }, []);
 
-  // Link internal di halaman berupa <a href="/..."> biasa: arahkan lewat router agar wallet injected tidak hilang.
+  // Link internal di halaman berupa <a href="/..."> biasa: arahkan lewat router (navigasi client-side).
   const onClick = (e: MouseEvent) => {
     const a = (e.target as HTMLElement).closest('a');
     const href = a?.getAttribute('href');
@@ -90,7 +71,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <WalletCtx.Provider value={{ wallet, setWallet }}>
+    <UserCtx.Provider value={{ user, ready }}>
       <header className="top">
         <Link className="logo" href="/">
           MINI-VIDEOTRON
@@ -102,11 +83,11 @@ export default function Shell({ children }: { children: ReactNode }) {
             </Link>
           ))}
         </nav>
-        <WalletBox wallet={wallet} setWallet={setWallet} />
+        <AccountBox user={user} ready={ready} />
       </header>
       <main className="wrap" onClick={onClick}>
         {children}
       </main>
-    </WalletCtx.Provider>
+    </UserCtx.Provider>
   );
 }

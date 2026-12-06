@@ -1,18 +1,18 @@
 import 'server-only';
-import type { Hex } from 'viem';
 import { z } from 'zod';
 import { syncIfStale } from '../aggregator/indexer';
-import { requireWallet } from '../auth/guards';
-import { chain, readCampaign } from '../chain/client';
+import { requireUser } from '../auth/guards';
+import { operatorWrite } from '../chain/client';
 import { big, db, must, num } from '../db';
-import { ApiError, iso, json, parse, readJson, ZERO_ADDRESS, zAddress, zBytes32, zHour, zId, zMicroUsdc, zTxHash } from '../http';
+import { ApiError, iso, json, parse, readJson, zAddress, zBytes32, zHour, zId, zIdr } from '../http';
 import { priceOf, tierOf } from '../scheduler/time';
 import { createMediaUploadUrl, finalizeMediaUpload, publishMedia } from '../storage/storage';
 import { campaignDto, isOnline } from './dto';
+import { createSnapOrder } from './payments';
 
 /** POST /media — multipart (doc PRD); di Vercel efektif <= 4.5 MB, file lebih besar pakai upload-url + finalize. */
 export async function uploadMedia(req: Request) {
-  await requireWallet(req);
+  await requireUser(req);
   let form: FormData;
   try {
     form = await req.formData();
@@ -27,22 +27,22 @@ export async function uploadMedia(req: Request) {
 
 /** POST /media/upload-url — signed upload URL Supabase Storage (maks 20 MB). */
 export async function mediaUploadUrl(req: Request) {
-  const { wallet } = await requireWallet(req);
+  const { account: wallet } = await requireUser(req);
   const b = parse(z.object({ mimeType: z.string(), size: z.number().int() }), await readJson(req));
   return createMediaUploadUrl(wallet, b.mimeType, b.size);
 }
 
 /** POST /media/finalize — hash & validasi file yang sudah diunggah ke signed URL, lalu publikasikan. */
 export async function mediaFinalize(req: Request) {
-  const { wallet } = await requireWallet(req);
+  const { account: wallet } = await requireUser(req);
   const b = parse(z.object({ path: z.string().max(300), mimeType: z.string(), filename: z.string().max(200).default('') }), await readJson(req));
   return json(await finalizeMediaUpload(wallet, b.path, b.mimeType, b.filename), 201);
 }
 
+const MIN_BUDGET_IDR = 10_000n;
+
 const zCreate = z
   .object({
-    onchainId: zId,
-    advertiser: zAddress,
     title: z.string().trim().min(1).max(120),
     mediaCid: z.string().min(1).max(128),
     mediaUrl: z.string().url(),
@@ -54,32 +54,24 @@ const zCreate = z
     slotStartHour: zHour,
     slotEndHour: zHour,
     slotsPerHour: z.coerce.number().int().min(1).max(12),
-    pricePerPlay: zMicroUsdc,
-    budget: zMicroUsdc,
+    pricePerPlay: zIdr,
+    budget: zIdr,
     endsAt: z.string().datetime(),
     deviceAddresses: z.array(zAddress).min(1).max(50).transform((a) => [...new Set(a)]),
-    txHash: zTxHash,
   })
-  .refine((v) => v.slotStartHour <= v.slotEndHour, { message: 'slotStartHour harus <= slotEndHour', path: ['slotEndHour'] });
+  .refine((v) => v.slotStartHour <= v.slotEndHour, { message: 'slotStartHour harus <= slotEndHour', path: ['slotEndHour'] })
+  .refine((v) => v.budget >= MIN_BUDGET_IDR && v.budget >= v.pricePerPlay, { message: `budget minimal Rp${MIN_BUDGET_IDR} dan >= pricePerPlay`, path: ['budget'] })
+  .refine((v) => Date.parse(v.endsAt) > Date.now() + 10 * 60_000, { message: 'endsAt minimal 10 menit dari sekarang', path: ['endsAt'] });
 
-/** POST /campaigns — sinkron metadata setelah CampaignEscrow.createCampaign() terkonfirmasi. */
+/**
+ * POST /campaigns — validasi lalu buat order Midtrans Snap. Kampanye baru tercatat on-chain & aktif
+ * setelah pembayaran lunas (webhook / polling -> activateOrder).
+ */
 export async function createCampaign(req: Request) {
-  const { wallet } = await requireWallet(req);
+  const s = await requireUser(req);
   const b = parse(zCreate, await readJson(req));
-  if (b.advertiser !== wallet) throw new ApiError(403, 'ADVERTISER_MISMATCH', 'advertiser harus sama dengan wallet yang login.');
 
-  // Verifikasi on-chain: tunggu tx terkonfirmasi lalu cocokkan CampaignEscrow.campaigns(onchainId).
-  await chain().publicClient.waitForTransactionReceipt({ hash: b.txHash as Hex, timeout: 30_000 }).catch(() => null);
-  const oc = await readCampaign(b.onchainId);
-  if (oc.advertiser === ZERO_ADDRESS) throw new ApiError(400, 'CAMPAIGN_NOT_FOUND_ONCHAIN', 'Kampanye belum ada di CampaignEscrow.');
-  const mismatch: Record<string, { body: string; onchain: string }> = {};
-  if (oc.advertiser.toLowerCase() !== b.advertiser) mismatch.advertiser = { body: b.advertiser, onchain: oc.advertiser };
-  if (oc.mediaHash.toLowerCase() !== b.mediaHash) mismatch.mediaHash = { body: b.mediaHash, onchain: oc.mediaHash };
-  if (oc.pricePerPlay !== b.pricePerPlay) mismatch.pricePerPlay = { body: `${b.pricePerPlay}`, onchain: `${oc.pricePerPlay}` };
-  if (oc.budget !== b.budget) mismatch.budget = { body: `${b.budget}`, onchain: `${oc.budget}` };
-  if (Object.keys(mismatch).length) throw new ApiError(400, 'ONCHAIN_MISMATCH', 'Data tidak cocok dengan CampaignEscrow.', mismatch);
-
-  // Validasi device (status, jam buka, tarif tier). Kuota slot dicek atomik di RPC register_campaign.
+  // Validasi device (status, jam buka, tarif tier). Kuota slot dicek atomik di RPC register_campaign saat aktivasi.
   const devices = must(await db().from('devices').select('*').in('address', b.deviceAddresses));
   for (const addr of b.deviceAddresses) {
     const d = devices.find((x) => x.address === addr);
@@ -104,44 +96,47 @@ export async function createCampaign(req: Request) {
     }
   }
 
-  const { error } = await db().rpc('register_campaign', {
-    c: {
-      id: b.onchainId.toString(),
-      advertiser: b.advertiser,
-      title: b.title,
-      media_cid: b.mediaCid,
-      media_url: b.mediaUrl,
-      media_hash: b.mediaHash,
-      media_type: b.mediaType,
-      format: b.format,
-      duration_sec: b.durationSec,
-      slot_tier: b.slotTier,
-      slot_start_hour: b.slotStartHour,
-      slot_end_hour: b.slotEndHour,
-      slots_per_hour: b.slotsPerHour,
-      price_per_play: b.pricePerPlay.toString(),
-      budget: b.budget.toString(),
-      ends_at: new Date(Number(oc.endsAt) * 1000).toISOString(),
-      status: oc.active ? 'ACTIVE' : 'PAUSED',
-      tx_hash: b.txHash,
-    },
-    p_devices: b.deviceAddresses,
-  });
-  if (error) {
-    if (error.message === 'SLOT_CAPACITY_EXCEEDED') {
-      const d = JSON.parse(error.details || '{}') as { hour: number; availableSlots: number; maxSlots: number };
-      throw new ApiError(
-        409,
-        'SLOT_CAPACITY_EXCEEDED',
-        `Sisa kuota slot jam ${String(d.hour).padStart(2, '0')}:00 hanya ${d.availableSlots} dari ${d.maxSlots} slot.`,
-        d,
-      );
-    }
-    if (error.message === 'CAMPAIGN_ALREADY_REGISTERED') throw new ApiError(409, 'CAMPAIGN_ALREADY_REGISTERED', 'Metadata kampanye ini sudah tersimpan.');
-    throw new ApiError(500, 'DB_ERROR', `Database error: ${error.message}`);
-  }
-  const saved = must(await db().from('campaigns').select('*').eq('id', num(b.onchainId)).single());
-  return json(campaignDto(saved, b.deviceAddresses), 201);
+  return json(
+    await createSnapOrder({
+      account: s.account,
+      email: s.email,
+      grossIdr: b.budget,
+      origin: new URL(req.url).origin,
+      draft: {
+        title: b.title,
+        media_cid: b.mediaCid,
+        media_url: b.mediaUrl,
+        media_hash: b.mediaHash,
+        media_type: b.mediaType,
+        format: b.format,
+        duration_sec: b.durationSec,
+        slot_tier: b.slotTier,
+        slot_start_hour: b.slotStartHour,
+        slot_end_hour: b.slotEndHour,
+        slots_per_hour: b.slotsPerHour,
+        price_per_play: b.pricePerPlay.toString(),
+        budget: b.budget.toString(),
+        ends_at: new Date(b.endsAt).toISOString(),
+        devices: b.deviceAddresses,
+      },
+    }),
+    201,
+  );
+}
+
+/** PATCH /campaigns/:id — advertiser pemilik menjeda/melanjutkan kampanye (operator kirim tx). */
+export async function setCampaignActive(req: Request, rawId: string) {
+  const s = await requireUser(req);
+  const id = parse(zId, rawId);
+  const b = parse(z.object({ active: z.boolean() }), await readJson(req));
+  const c = must(await db().from('campaigns').select('advertiser, status').eq('id', num(id)).maybeSingle());
+  if (!c || (c.advertiser !== s.account && !s.isAdmin)) throw new ApiError(404, 'CAMPAIGN_NOT_FOUND', 'Kampanye tidak ditemukan.');
+  if (c.status === 'ENDED' || c.status === 'REJECTED') throw new ApiError(409, 'CAMPAIGN_CLOSED', `Kampanye sudah ${c.status}.`);
+  const { hash } = await operatorWrite('escrow', 'setActive', [id, b.active]);
+  const updated = must(
+    await db().from('campaigns').update({ status: b.active ? 'ACTIVE' : 'PAUSED' }).eq('id', num(id)).select('*, campaign_devices(device_address)').single(),
+  );
+  return { ...campaignDto(updated, updated.campaign_devices.map((cd) => cd.device_address)), txHash: hash };
 }
 
 /** GET /campaigns?advertiser=&status= */
@@ -203,8 +198,8 @@ export async function campaignStats(rawId: string) {
     totals: {
       validPlays,
       rejectedPlays,
-      spentUsdc: String(c.spent_amount),
-      remainingBudgetUsdc: (big(c.budget) - big(c.spent_amount)).toString(),
+      spentIdr: String(c.spent_amount),
+      remainingBudgetIdr: (big(c.budget) - big(c.spent_amount)).toString(),
     },
     hourlyPlays: [...hourly.values()].sort((a, b) => a.hour - b.hour),
     byDevice: linked.map((d) => {
@@ -218,7 +213,7 @@ export async function campaignStats(rawId: string) {
         rejectedPlays: pd.rejected,
         hdmiConnected: d.last_hdmi_state,
         online: isOnline(d),
-        spentUsdc: spent.toString(),
+        spentIdr: spent.toString(),
         lastPlayedAt: pd.lastPlayedAt || null,
       };
     }),
@@ -235,12 +230,11 @@ export async function campaignStats(rawId: string) {
       payoutIdOnchain: String(s.payout_id_onchain),
       deviceAddress: s.device_address,
       plays: s.plays,
-      amountUsdc: String(s.host_amount),
+      amountIdr: String(s.host_amount),
       proofRoot: s.proof_root,
       unlockAt: iso(s.unlock_at),
       disputed: s.disputed,
       slashed: s.slashed,
-      claimed: s.claimed,
       txHash: s.tx_hash,
     })),
   };

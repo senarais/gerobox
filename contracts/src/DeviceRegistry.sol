@@ -7,6 +7,8 @@ import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/Messa
 
 contract DeviceRegistry is AccessControl {
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
+    /// @dev Backend relayer: users never hold keys, so the operator submits every tx on their behalf.
+    bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
 
     struct Device {
         address host;
@@ -25,39 +27,35 @@ contract DeviceRegistry is AccessControl {
     error InvalidSignature(address expectedDevice, address recoveredSigner);
     error UnauthorizedCaller(address caller);
 
-    constructor(address admin) {
-        if (admin == address(0)) revert ZeroAddress();
+    constructor(address admin, address operator) {
+        if (admin == address(0) || operator == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ADMIN_ROLE, admin);
+        _grantRole(OPERATOR_ROLE, operator);
     }
 
-    function registerDevice(address device, bytes calldata sig) external {
-        if (device == address(0)) revert ZeroAddress();
+    /// @param host Off-chain account id (address-shaped, keyless) the STB signed for.
+    function registerDevice(address device, address host, bytes calldata sig) external onlyRole(OPERATOR_ROLE) {
+        if (device == address(0) || host == address(0)) revert ZeroAddress();
         if (devices[device].host != address(0)) revert DeviceAlreadyRegistered(device);
 
         // 72 bytes: address(20) || uint256(32) || address(20) — matches Eip712Signer.kt hashPairingMessage()
-        bytes32 innerHash = keccak256(
-            abi.encodePacked(msg.sender, block.chainid, address(this))
-        );
+        bytes32 innerHash = keccak256(abi.encodePacked(host, block.chainid, address(this)));
         bytes32 ethSignedHash = MessageHashUtils.toEthSignedMessageHash(innerHash);
 
         address recovered = ECDSA.recover(ethSignedHash, sig);
         if (recovered != device) revert InvalidSignature(device, recovered);
 
         uint64 nowTs = uint64(block.timestamp);
-        devices[device] = Device({
-            host: msg.sender,
-            active: true,
-            registeredAt: nowTs
-        });
+        devices[device] = Device({host: host, active: true, registeredAt: nowTs});
 
-        emit DeviceRegistered(device, msg.sender, nowTs);
+        emit DeviceRegistered(device, host, nowTs);
     }
 
     function setActive(address device, bool active) external {
         Device storage d = devices[device];
         if (d.host == address(0)) revert DeviceNotRegistered(device);
-        if (msg.sender != d.host && !hasRole(ADMIN_ROLE, msg.sender)) {
+        if (!hasRole(OPERATOR_ROLE, msg.sender) && !hasRole(ADMIN_ROLE, msg.sender)) {
             revert UnauthorizedCaller(msg.sender);
         }
 

@@ -8,3 +8,4 @@ next-env.d.ts
 .env*.local
 .stb-sim-key.json
 .vercel
+.env*
