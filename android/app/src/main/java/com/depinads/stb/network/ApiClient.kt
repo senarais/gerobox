@@ -80,7 +80,7 @@ class ApiClient(
             val payload = JSONObject().apply {
                 put("device", address)
                 put("hdmiConnected", hwState.hdmiConnected)
-                put("hpdRaw", hwState.hpdRaw)
+                put("hpdRaw", hwState.hpdRaw.toString())
                 put("edidLabel", hwState.edidLabel)
                 put("edidHash", hwState.edidHash)
                 put("wifiSsid", hwState.wifiSsid)

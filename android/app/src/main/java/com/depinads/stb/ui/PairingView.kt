@@ -274,6 +274,9 @@ class PairingView(
             statusText.text = "Menunggu scan dari Host (menghubungi server)..."
             return
         }
+        if (!status.registryAddress.isNullOrBlank()) {
+            prefs.registryAddress = status.registryAddress
+        }
         if (status.registered) {
             prefs.isRegistered = true
             status.hostAddress?.let { prefs.hostAddress = it }
@@ -292,7 +295,7 @@ class PairingView(
                 return
             }
             statusText.text = "Host terhubung (${shortAddress(host)}). Menandatangani identitas box..."
-            val registry = status.registryAddress ?: Eip712Signer.DEFAULT_REGISTRY_ADDRESS
+            val registry = status.registryAddress?.takeIf { it.isNotBlank() } ?: prefs.registryAddress
             val submitted = withContext(Dispatchers.IO) {
                 val sig = signer.signPairing(
                     hostAddress = host,

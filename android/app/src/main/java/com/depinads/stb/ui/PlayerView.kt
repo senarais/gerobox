@@ -435,6 +435,11 @@ class PlayerView(
             syncJob = scope.launch {
                 while (isActive) {
                     withContext(Dispatchers.IO) {
+                        if (prefs.registryAddress == Eip712Signer.DEFAULT_REGISTRY_ADDRESS) {
+                            apiClient.getPairingStatus(deviceAddress)?.registryAddress
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { prefs.registryAddress = it }
+                        }
                         adScheduler.syncPlaylist(deviceAddress)
                     }
                     delay(if (prefs.demoMode) 15_000L else 60_000L)
@@ -747,7 +752,7 @@ class PlayerView(
                 wifiBssidHash = hwEnd.wifiBssidHash,
                 screenshotHash = screenshotHash,
             )
-            val signature = signer.signPlayLog(payload)
+            val signature = signer.signPlayLog(payload, verifyingContract = prefs.registryAddress)
             logQueue.enqueue(SignedPlayLog(payload = payload, signature = signature))
         }
     }

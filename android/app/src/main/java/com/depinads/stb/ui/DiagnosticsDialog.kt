@@ -379,6 +379,7 @@ class DiagnosticsDialog(
             ))
             appendLine("Log Seq : last_seq=${prefs.lastSeq} | pending=${logQueue.pendingCount()}")
             appendLine("Cache   : %.1f MB / 500 MB".format(cacheMb))
+            appendLine("Registry: ${shortHash(prefs.registryAddress)}")
             append("Backend : ${prefs.backendBaseUrl}")
         }
     }
@@ -436,7 +437,7 @@ class DiagnosticsDialog(
                     wifiBssidHash = hw.wifiBssidHash,
                     screenshotHash = Eip712Signer.ZERO_BYTES32,
                 )
-                val sig = signer.signPlayLog(payload)
+                val sig = signer.signPlayLog(payload, verifyingContract = prefs.registryAddress)
                 logQueue.enqueue(SignedPlayLog(payload = payload, signature = sig))
                 val ok = logQueue.flushNow()
                 nextSeq to ok

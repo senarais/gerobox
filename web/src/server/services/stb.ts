@@ -28,7 +28,7 @@ const truncate = (max: number) => z.string().transform((s) => s.slice(0, max));
 const zHeartbeat = z.object({
   device: zAddress.optional(),
   hdmiConnected: z.boolean(),
-  hpdRaw: truncate(16).optional(),
+  hpdRaw: z.union([z.string(), z.number()]).transform((v) => String(v).slice(0, 16)).optional(),
   edidLabel: truncate(120).optional(),
   edidHash: zBytes32.optional(),
   wifiSsid: truncate(64).optional(),

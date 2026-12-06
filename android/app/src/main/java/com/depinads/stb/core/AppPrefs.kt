@@ -15,6 +15,11 @@ class AppPrefs(context: Context) {
         get() = prefs.getString(KEY_HOST_ADDRESS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_HOST_ADDRESS, value).apply()
 
+    var registryAddress: String
+        get() = prefs.getString(KEY_REGISTRY_ADDRESS, DEFAULT_REGISTRY_ADDRESS)
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_REGISTRY_ADDRESS
+        set(value) = prefs.edit().putString(KEY_REGISTRY_ADDRESS, value.trim()).apply()
+
     var backendBaseUrl: String
         get() = prefs.getString(KEY_BACKEND_BASE_URL, DEFAULT_BACKEND_URL) ?: DEFAULT_BACKEND_URL
         set(value) = prefs.edit().putString(KEY_BACKEND_BASE_URL, value.trimEnd('/')).apply()
@@ -65,19 +70,22 @@ class AppPrefs(context: Context) {
         prefs.edit()
             .putBoolean(KEY_IS_REGISTERED, false)
             .putString(KEY_HOST_ADDRESS, "")
+            .putString(KEY_REGISTRY_ADDRESS, DEFAULT_REGISTRY_ADDRESS)
             .putLong(KEY_LAST_SEQ, 0L)
             .commit()
     }
 
     companion object {
         private const val PREFS_NAME = "depinads_stb_prefs"
-        private const val DEFAULT_BACKEND_URL = "http://192.168.100.1:3001"
+        private const val DEFAULT_BACKEND_URL = "http://192.168.100.1:3001/api"
+        private const val DEFAULT_REGISTRY_ADDRESS = "0x0000000000000000000000000000000000000000"
 
         const val MODE_DEDICATED = "DEDICATED"
         const val MODE_OVERLAY = "OVERLAY"
 
         private const val KEY_IS_REGISTERED = "is_registered"
         private const val KEY_HOST_ADDRESS = "host_address"
+        private const val KEY_REGISTRY_ADDRESS = "registry_address"
         private const val KEY_BACKEND_BASE_URL = "backend_base_url"
         private const val KEY_DEMO_MODE = "demo_mode"
         private const val KEY_BYPASS_HDMI_CHECK = "bypass_hdmi_check"
