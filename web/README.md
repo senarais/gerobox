@@ -26,7 +26,7 @@ src/
 │   ├── storage/             # Supabase Storage (screenshots, media) + Pinata opsional
 │   └── services/            # stb, devices, campaigns, payments (Midtrans), admin, dto
 └── client/                  # UI (login Google, api client, halaman)
-supabase/migrations/         # 0001..0005 (sumber kebenaran skema)
+supabase/migrations/         # 0001..0006 (sumber kebenaran skema)
 scripts/                     # stb-sim.ts (STB virtual), e2e.ts (cek DoD end-to-end)
 test/                        # vitest: vektor Kotlin Eip712Signer, verifier, merkle
 ```
@@ -92,7 +92,7 @@ Kosongkan tabel (terutama `sync_cursors`, `campaigns`) sebelum memakai chain lok
 
 | Perintah | Isi |
 |---|---|
-| `npm test` | 26 unit test (vektor Kotlin → viem, 7 aturan verifier, Merkle, signature Midtrans, id akun) |
+| `npm test` | 28 unit test (retry settlement, vektor Kotlin → viem, 7 aturan verifier, Merkle, signature Midtrans, id akun) |
 | `npm run e2e` | Cek E2E terhadap dev server + Supabase + chain (user uji email/password, pembayaran disimulasikan) |
 | `npm run build` | Build produksi (sama dengan Vercel) |
 

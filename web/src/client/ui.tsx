@@ -155,3 +155,17 @@ export function NeedUser({ children }: { children: (u: User) => ReactNode }) {
     );
   return <>{children(user)}</>;
 }
+
+/** Track wizard: langkah selesai bercentang, langkah aktif berwarna, sisanya pucat. */
+export function Steps({ step, labels }: { step: number; labels: string[] }) {
+  return (
+    <ol className="track">
+      {labels.map((label, i) => (
+        <li key={label} className={i + 1 < step ? 'done' : i + 1 === step ? 'on' : ''} aria-current={i + 1 === step ? 'step' : undefined}>
+          <span aria-hidden="true">{i + 1 < step ? '✓' : i + 1}</span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}

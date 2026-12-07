@@ -218,12 +218,12 @@ function Moderation() {
               <tbody>{d.map((c) => (
                 <tr key={c.id}>
                   <td className="mono">#{c.id}</td>
-                  <td>{c.title}<br />{c.mediaUrl && (c.mediaType === 'IMAGE' ? <img src={c.mediaUrl} alt="" style={{ height: 48, border: '2px solid #111' }} /> : <a href={c.mediaUrl} target="_blank" rel="noreferrer">video</a>)}</td>
+                  <td>{c.title}<br />{c.mediaUrl && (c.mediaType === 'IMAGE' ? <img src={c.mediaUrl} alt="" className="thumb" /> : <a href={c.mediaUrl} target="_blank" rel="noreferrer">video</a>)}</td>
                   <td className="mono">{short(c.advertiser)}</td>
                   <td><Badge kind={c.status === 'ACTIVE' ? 'ok' : c.status === 'PAUSED' ? 'warn' : 'err'}>{c.status}</Badge>{c.moderationReason && <div className="muted">{c.moderationReason}</div>}</td>
                   <td className="row">
                     {(c.status === 'ACTIVE' || c.status === 'PAUSED') && (
-                      <ActionButton className={`sm ${c.status === 'ACTIVE' ? 'red' : 'green'}`} label={c.status === 'ACTIVE' ? 'Nonaktifkan Kampanye' : 'Aktifkan Kampanye'}
+                      <ActionButton className={`sm ${c.status === 'ACTIVE' ? 'red' : 'green'}`} label={c.status === 'ACTIVE' ? 'Nonaktifkan Kampanye' : 'Aktifkan Kampanye'} confirm={c.status === 'ACTIVE' ? `Nonaktifkan kampanye #${c.id}?` : undefined}
                         run={() => setCampaign(c.id, c.status !== 'ACTIVE')} onDone={camps.reload} />
                     )}
                     {c.status !== 'REJECTED' && c.status !== 'ENDED' && <ActionButton className="sm white" label="Tolak" run={() => reject(c.id)} onDone={camps.reload} />}
@@ -244,7 +244,7 @@ function Moderation() {
                   <td>{x.name}<br /><span className="mono muted">{short(x.address)}</span></td>
                   <td><Badge kind={x.status === 'ACTIVE' ? 'ok' : 'warn'}>{x.status}</Badge> <Badge kind={x.online ? 'ok' : 'err'}>{x.online ? 'Online' : 'Offline'}</Badge> <Badge kind={x.hdmiConnected ? 'ok' : 'err'}>{x.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
                   <td>{(x.status === 'ACTIVE' || x.status === 'PAUSED') && (
-                    <ActionButton className={`sm ${x.status === 'ACTIVE' ? 'red' : 'green'}`} label={x.status === 'ACTIVE' ? 'Nonaktifkan Box' : 'Aktifkan Box'}
+                    <ActionButton className={`sm ${x.status === 'ACTIVE' ? 'red' : 'green'}`} label={x.status === 'ACTIVE' ? 'Nonaktifkan Box' : 'Aktifkan Box'} confirm={x.status === 'ACTIVE' ? 'Nonaktifkan box ini?' : undefined}
                       run={() => api(`/devices/${x.address}`, { method: 'PATCH', admin: true, body: { status: x.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' } })} onDone={devs.reload} />
                   )}</td>
                 </tr>))}</tbody>
@@ -281,7 +281,7 @@ function Withdrawals() {
                 <td className="stack">{w.status === 'REQUESTED' && (
                   <>
                     <ActionButton className="sm green" label="Sudah Ditransfer" run={() => process(w.id, 'PAID')} onDone={s.reload} />
-                    <ActionButton className="sm red" label="Tolak" run={() => process(w.id, 'REJECTED')} onDone={s.reload} />
+                    <ActionButton className="sm red" label="Tolak" confirm="Tolak permintaan penarikan ini?" run={() => process(w.id, 'REJECTED')} onDone={s.reload} />
                   </>
                 )}</td>
               </tr>))}</tbody>

@@ -88,7 +88,7 @@ async function settleGroup(campaignId: bigint, device: Address): Promise<Settlem
   let logs = must(
     await db()
       .from('play_logs')
-      .select('id, seq, played_at, media_hash, screenshot_hash')
+      .select('id, seq, played_at, media_hash, screenshot_hash, pinned_root')
       .eq('campaign_id', num(campaignId))
       .eq('device_address', device)
       .eq('status', 'VALID')
@@ -97,20 +97,16 @@ async function settleGroup(campaignId: bigint, device: Address): Promise<Settlem
       .limit(5000),
   );
   if (logs.length === 0) return { reason: 'NO_UNSETTLED_LOGS' };
+  // Batch yang txnya sudah pernah dikirim diulang persis (root sama), agar kontrak menolak bayar dua kali.
+  const pinned = logs[0].pinned_root;
+  if (pinned) logs = logs.filter((l) => l.pinned_root === pinned);
 
   const c = await readCampaign(campaignId);
   if (c.advertiser === ZERO_ADDRESS) return { reason: 'CAMPAIGN_NOT_FOUND_ONCHAIN' };
-  const block = await publicClient.getBlock();
-  const grace = (await publicClient.readContract({ ...escrow, functionName: 'SETTLE_GRACE_PERIOD' })) as bigint;
-  if (block.timestamp >= c.endsAt + grace) return { reason: 'SETTLEMENT_GRACE_PERIOD_EXPIRED' };
-
   // Cap ke jumlah tayang yang masih terbayar sisa escrow on-chain.
   const maxAffordable = c.budget / c.pricePerPlay;
-  if (maxAffordable === 0n) return { reason: 'INSUFFICIENT_CAMPAIGN_BUDGET' };
   const cap = maxAffordable < MAX_PLAYS_PER_SETTLE ? maxAffordable : MAX_PLAYS_PER_SETTLE;
-  if (BigInt(logs.length) > cap) logs = logs.slice(0, Number(cap));
-
-  if (!(await isDeviceActiveOnchain(device))) return { reason: 'DEVICE_NOT_ACTIVE_ONCHAIN' };
+  if (!pinned && cap > 0n && BigInt(logs.length) > cap) logs = logs.slice(0, Number(cap));
 
   const proofRoot = buildMerkleRoot(
     logs.map((l) =>
@@ -151,12 +147,31 @@ async function settleGroup(campaignId: bigint, device: Address): Promise<Settlem
     );
   }
 
+  const block = await publicClient.getBlock();
+  const grace = (await publicClient.readContract({ ...escrow, functionName: 'SETTLE_GRACE_PERIOD' })) as bigint;
+  if (block.timestamp >= c.endsAt + grace) return { reason: 'SETTLEMENT_GRACE_PERIOD_EXPIRED' };
+
+  if (maxAffordable === 0n) return { reason: 'INSUFFICIENT_CAMPAIGN_BUDGET' };
+  if (!(await isDeviceActiveOnchain(device))) return { reason: 'DEVICE_NOT_ACTIVE_ONCHAIN' };
+
   const { request } = await publicClient.simulateContract({
     ...escrow,
     account: walletClient.account,
     functionName: 'settle',
     args: [campaignId, device, logs.length, proofRoot],
   });
+  // Ditandai sebelum kirim: DB gagal / timeout setelah ini tidak mengubah isi batch.
+  // Semua log VALID baru punya seq lebih besar, jadi `lte(seq)` tepat mengenai batch ini.
+  must(
+    await db()
+      .from('play_logs')
+      .update({ pinned_root: proofRoot })
+      .eq('campaign_id', num(campaignId))
+      .eq('device_address', device)
+      .eq('status', 'VALID')
+      .is('settlement_id', null)
+      .lte('seq', logs[logs.length - 1].seq),
+  );
   const txHash = await walletClient.writeContract(request);
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
   if (receipt.status !== 'success') throw new Error(`settle tx reverted: ${txHash}`);

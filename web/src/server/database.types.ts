@@ -95,6 +95,7 @@ type PlayLogsRow = {
   hdmi_connected: boolean;
   id: number;
   media_hash: string;
+  pinned_root: string | null;
   played_at: number;
   reject_reason: Enums_['RejectReason'] | null;
   screenshot_hash: string;

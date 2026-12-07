@@ -5,7 +5,7 @@ import { isAddress } from 'viem';
 import { api } from '../lib/api';
 import { errMsg } from '../lib/chain';
 import { CATEGORY_LABEL, countdown, fmtTime, hh, idr, toIdr } from '../lib/format';
-import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useNow } from '../ui';
+import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useNow, Steps } from '../ui';
 
 interface HostDevice {
   address: string;
@@ -246,11 +246,7 @@ function PairWizard() {
   return (
     <div className="stack">
       <h1>Pasang Box</h1>
-      <div className="steps">
-        {['1. Scan QR STB', '2. Profil Tempat Usaha', '3. Hubungkan STB'].map((t, i) => (
-          <span key={t} className={step === i + 1 ? 'on' : ''}>{t}</span>
-        ))}
-      </div>
+      <Steps step={status?.registered ? 4 : step} labels={['Scan QR STB', 'Profil Tempat Usaha', 'Hubungkan STB']} />
 
       {step === 1 && (
         <div className="card">

@@ -6,16 +6,15 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { api } from './lib/api';
 import { signInWithGoogle, signOut, supabase } from './lib/auth';
 import { errMsg } from './lib/chain';
+import { Logo } from './Logo';
 import { UserCtx, type User } from './ui';
 
-const NAV = [
-  ['/host', 'Host'],
-  ['/host/pair', 'Pasang Box'],
-  ['/host/earnings', 'Penghasilan'],
-  ['/advertiser', 'Pengiklan'],
-  ['/advertiser/new', 'Buat Kampanye'],
-  ['/admin', 'Admin'],
-] as const;
+// Menu digabung per kebutuhan; subTautan muncul saat kursor atau fokus ada di tombol induk.
+const MENUS = [
+  { label: 'Mulai', items: [['/host/pair', 'Pasang STB'], ['/advertiser/new', 'Buat Iklan']] },
+  { label: 'Kelola', items: [['/host', 'Pemilik TV'], ['/admin', 'Admin']] },
+  { label: 'Pantau', items: [['/host/earnings', 'Penghasilan'], ['/advertiser', 'Pengiklan']] },
+];
 
 function AccountBox({ user, ready }: { user: User | null; ready: boolean }) {
   const [err, setErr] = useState('');
@@ -24,17 +23,19 @@ function AccountBox({ user, ready }: { user: User | null; ready: boolean }) {
     return (
       <div className="row">
         <button className="btn black" onClick={() => signInWithGoogle().catch((e) => setErr(errMsg(e)))}>
-          Masuk dengan Google
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/google.svg" alt="" width={24} height={24} />
+          <span>Masuk<span className="wide"> dengan Google</span></span>
         </button>
         {err && <span className="badge err">{err}</span>}
       </div>
     );
   return (
     <div className="row">
-      <span className="badge info">
-        {user.email}
-        {user.isAdmin ? ' · admin' : ''}
+      <span className="avatar" role="img" aria-label={user.email} title={user.isAdmin ? `${user.email} · admin` : user.email}>
+        {user.email?.[0]?.toUpperCase()}
       </span>
+      <span className="email">{user.email}</span>
       <button className="btn sm white" onClick={() => signOut()}>
         Keluar
       </button>
@@ -61,6 +62,21 @@ export default function Shell({ children }: { children: ReactNode }) {
     return () => data.subscription.unsubscribe();
   }, []);
 
+  // Tabel jadi kartu di HP (globals.css): tiap sel butuh data-label dari header kolomnya.
+  useEffect(() => {
+    const label = () =>
+      document.querySelectorAll('main table').forEach((t) => {
+        const heads = [...t.querySelectorAll('thead th')].map((th) => th.textContent ?? '');
+        t.querySelectorAll('tbody tr').forEach((tr) =>
+          [...tr.children].forEach((td, i) => td.getAttribute('data-label') !== heads[i] && td.setAttribute('data-label', heads[i] ?? '')),
+        );
+      });
+    label();
+    const mo = new MutationObserver(label);
+    mo.observe(document.querySelector('main')!, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
   // Link internal di halaman berupa <a href="/..."> biasa: arahkan lewat router (navigasi client-side).
   const onClick = (e: MouseEvent) => {
     const a = (e.target as HTMLElement).closest('a');
@@ -70,20 +86,48 @@ export default function Shell({ children }: { children: ReactNode }) {
     router.push(href);
   };
 
+  const closeDrawer = (e: MouseEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover();
+  };
+
   return (
     <UserCtx.Provider value={{ user, ready }}>
       <header className="top">
-        <Link className="logo" href="/">
-          MINI-VIDEOTRON
+        <Link className="logo" href="/" aria-label="gerobox, beranda">
+          <Logo variant="gelap" />
         </Link>
-        <nav className="nav">
-          {NAV.map(([href, label]) => (
-            <Link key={href} href={href} className={pathname === href ? 'on' : ''}>
-              {label}
-            </Link>
-          ))}
-        </nav>
-        <AccountBox user={user} ready={ready} />
+        <button type="button" className="burger" popoverTarget="menu" aria-label="Buka menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        {/* Layar kecil: sidebar (popover bawaan, tutup lewat Esc atau ketuk luar). Layar lebar: bagian dari navbar. */}
+        <div className="drawer" id="menu" popover="auto" onClick={closeDrawer}>
+          <button type="button" className="drawer-close" popoverTarget="menu" popoverTargetAction="hide" aria-label="Tutup menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+          {/* blur: menu yang dibuka lewat fokus harus tertutup setelah tautannya dipilih. */}
+          <nav className="nav" onClick={() => (document.activeElement as HTMLElement | null)?.blur()}>
+            <Link href="/" className={pathname === '/' ? 'on' : ''}>Beranda</Link>
+            {MENUS.map((menu) => (
+              <div className="menu" key={menu.label}>
+                <button type="button" className={menu.items.some(([href]) => href === pathname) ? 'on' : ''}>
+                  {menu.label}
+                </button>
+                <div className="submenu">
+                  <div>
+                    {menu.items.map(([href, label]) => (
+                      <Link key={href} href={href} className={pathname === href ? 'on' : ''}>
+                        {label}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </nav>
+          <div className="account">
+            <AccountBox user={user} ready={ready} />
+          </div>
+        </div>
       </header>
       <main className="wrap" onClick={onClick}>
         {children}

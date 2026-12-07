@@ -6,7 +6,8 @@ import type { Hex } from 'viem';
 import { api } from '../lib/api';
 import { DEMO_MODE, errMsg } from '../lib/chain';
 import { CATEGORY_LABEL, fmtTime, hh, idr, short, toIdr } from '../lib/format';
-import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useUser, type User } from '../ui';
+import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useUser, type User, Steps } from '../ui';
+import { Logo } from '../Logo';
 
 interface Campaign {
   id: string;
@@ -245,11 +246,7 @@ function Wizard() {
   return (
     <div className="stack">
       <h1>Buat Kampanye</h1>
-      <div className="steps">
-        {['1. Pilih Layar & Slot Jam', '2. Upload Media & Format', '3. Anggaran & Pembayaran'].map((t, i) => (
-          <span key={t} className={step === i + 1 ? 'on' : ''}>{t}</span>
-        ))}
-      </div>
+      <Steps step={step} labels={['Pilih Layar & Slot Jam', 'Upload Media & Format', 'Anggaran & Pembayaran']} />
 
       {step === 1 && (
         <>
@@ -417,7 +414,7 @@ function MediaUploader({ onUploaded }: { onUploaded: (m: Media) => void }) {
 }
 
 function TvPreview({ media, format }: { media: Media | null; format: 'FULLSCREEN' | 'LBAR' }) {
-  const ad = media ? (media.mediaType === 'VIDEO' ? <video src={media.previewUrl} autoPlay muted loop /> : <img src={media.previewUrl} alt="materi iklan" />) : <span style={{ color: '#fff' }}>Belum ada materi</span>;
+  const ad = media ? (media.mediaType === 'VIDEO' ? <video src={media.previewUrl} autoPlay muted loop /> : <img src={media.previewUrl} alt="materi iklan" />) : <span>Belum ada materi</span>;
   return (
     <div className="card stack">
       <h3>Pratinjau TV 16:9</h3>
@@ -425,6 +422,8 @@ function TvPreview({ media, format }: { media: Media | null; format: 'FULLSCREEN
         {format === 'LBAR' && <div className="ent">Hiburan TV Venue</div>}
         <div className="ad">{ad}</div>
         {format === 'LBAR' && <div className="ad side">{ad}</div>}
+        {format === 'LBAR' && <div className="corner"><Logo variant="gelap" height={32} /></div>}
+        <span className="sample">Contoh</span>
         <div className="safe" />
       </div>
       <span className="muted">Garis putus-putus = 5% TV overscan safe area.</span>
