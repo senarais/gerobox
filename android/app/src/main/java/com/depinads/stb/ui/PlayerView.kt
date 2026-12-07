@@ -212,7 +212,7 @@ class PlayerView(
             setPadding(0, dp(18), 0, dp(8))
         }
         demoAdTitle = TextView(context).apply {
-            text = "Mini-Videotron DePIN"
+            text = "Gerobox"
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 48f)
             typeface = Typeface.DEFAULT_BOLD
@@ -270,7 +270,7 @@ class PlayerView(
             setPadding(safeH, dp(12), safeH, dp(12))
         }
         val lbarFooter = TextView(context).apply {
-            text = "Mini-Videotron DePIN | Layar iklan terverifikasi"
+            text = "Gerobox | Layar iklan terverifikasi"
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.DEFAULT_BOLD

@@ -211,7 +211,7 @@ class AdOverlayService : Service() {
         }
 
         val bottomTitle = TextView(this).apply {
-            text = "$title  |  Mini-Videotron DePIN"
+            text = "$title  |  Gerobox"
             setTextColor(Color.parseColor("#F3F2EE"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             typeface = Typeface.DEFAULT_BOLD
@@ -288,7 +288,7 @@ class AdOverlayService : Service() {
                     setPadding(dp(64), dp(48), dp(64), dp(48))
                 }
                 val label = TextView(this).apply {
-                    text = "Slot iklan Mini-Videotron DePIN"
+                    text = "Slot iklan Gerobox"
                     setTextColor(Color.parseColor("#A9B0BC"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 }
@@ -435,7 +435,7 @@ class AdOverlayService : Service() {
 
     private fun buildNotification(text: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("DePIN Mini-Videotron")
+            .setContentTitle("Gerobox")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
