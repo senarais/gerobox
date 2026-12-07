@@ -1,7 +1,7 @@
 package com.depinads.stb.ui
 
 import android.content.Context
-import android.content.res.ColorStateList
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -13,29 +13,31 @@ import android.widget.Button
 import android.widget.LinearLayout
 
 /**
- * Broadcast Signage / Industrial TV Hardware palette.
- * Every foreground/background pair is verified >= 4.5:1 WCAG AA.
+ * "Warung Hangat" brand palette, same tokens as web/src/app/globals.css.
  */
 internal object TvColors {
-    val BG_CANVAS = Color.parseColor("#0C0D0F")
-    val BG_SURFACE = Color.parseColor("#17191D")
-    val BG_ELEVATED = Color.parseColor("#22252B")
-    val BORDER = Color.parseColor("#343942")
+    val BG_CANVAS = Color.parseColor("#FBF4E6") // --bg-page
+    val BG_SURFACE = Color.parseColor("#FFFDF8") // --bg-card
+    val BG_ELEVATED = Color.parseColor("#F1E6D0") // --bg-sunken
+    val BORDER = Color.parseColor("#E2D3B8") // --line
 
-    val TEXT_PRIMARY = Color.parseColor("#F3F2EE")
-    val TEXT_SECONDARY = Color.parseColor("#A9B0BC")
+    val TEXT_PRIMARY = Color.parseColor("#3A2A1F") // --ink
+    val TEXT_SECONDARY = Color.parseColor("#6B574A") // --ink-muted
 
-    // Single deliberate accent (Broadcast Signal Vermilion)
-    val ACCENT = Color.parseColor("#E05A2B")
-    val ACCENT_BASE = Color.parseColor("#C24116")
+    val ACCENT = Color.parseColor("#C24116") // --accent
 
-    // Semantic state colors (always paired with explicit text labels)
-    val STATUS_OK = Color.parseColor("#34D399")
-    val STATUS_WARN = Color.parseColor("#FBBF24")
-    val STATUS_ERR = Color.parseColor("#F87171")
-    val DANGER_FILL = Color.parseColor("#991B1B")
-    val DANGER_FOCUS = Color.parseColor("#DC2626")
+    val STATUS_OK = Color.parseColor("#2E7D4F") // --ok
+    val STATUS_WARN = Color.parseColor("#7A4B00") // --warn-ink
+    val STATUS_ERR = Color.parseColor("#B3261E") // --err
+    val ERR_BG = Color.parseColor("#FBE3E0") // --err-bg
+
+    // Dark TV tokens, only for the after-hours standby screen
+    val TV_BG = Color.parseColor("#0C0D0F") // --tv-0
+    val TV_TEXT = Color.parseColor("#F3F2EE") // --tv-text
 }
+
+internal fun Context.hasTouchscreen(): Boolean =
+    packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
 
 internal fun View.dp(value: Int): Int =
     TypedValue.applyDimension(
@@ -95,16 +97,13 @@ internal fun createTvButton(
     val density = context.resources.displayMetrics.density
     val radius = 4f * density
 
+    val filled = primary || danger
     val normalFill = when {
-        danger -> TvColors.DANGER_FILL
-        primary -> TvColors.ACCENT_BASE
+        danger -> TvColors.STATUS_ERR
+        primary -> TvColors.ACCENT
         else -> TvColors.BG_SURFACE
     }
-    val focusedFill = when {
-        danger -> TvColors.DANGER_FOCUS
-        primary -> TvColors.ACCENT
-        else -> TvColors.BG_ELEVATED
-    }
+    val focusedFill = if (filled) normalFill else TvColors.BG_ELEVATED
     val focusedStroke = TvColors.TEXT_PRIMARY
 
     val focusedDrawable = GradientDrawable().apply {
@@ -115,7 +114,7 @@ internal fun createTvButton(
     val normalDrawable = GradientDrawable().apply {
         setColor(normalFill)
         cornerRadius = radius
-        setStroke((1f * density).toInt().coerceAtLeast(1), if (primary || danger) normalFill else TvColors.BORDER)
+        setStroke((1f * density).toInt().coerceAtLeast(1), if (filled) normalFill else TvColors.BORDER)
     }
     val selector = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), focusedDrawable)
@@ -127,22 +126,12 @@ internal fun createTvButton(
         text = label
         isAllCaps = false
         isFocusable = true
-        isFocusableInTouchMode = true
+        isFocusableInTouchMode = !context.hasTouchscreen()
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
         background = selector
-        val textColors = ColorStateList(
-            arrayOf(
-                intArrayOf(android.R.attr.state_focused),
-                intArrayOf(),
-            ),
-            intArrayOf(
-                if (primary) TvColors.BG_CANVAS else TvColors.TEXT_PRIMARY,
-                if (primary || danger) Color.WHITE else TvColors.TEXT_PRIMARY,
-            ),
-        )
-        setTextColor(textColors)
+        setTextColor(if (filled) Color.WHITE else TvColors.TEXT_PRIMARY)
         val padH = (22 * density).toInt()
         val padV = (12 * density).toInt()
         setPadding(padH, padV, padH, padV)

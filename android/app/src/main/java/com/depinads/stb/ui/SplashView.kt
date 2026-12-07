@@ -1,74 +1,81 @@
 package com.depinads.stb.ui
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
+import android.view.animation.OvershootInterpolator
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import com.depinads.stb.R
 
-/**
- * Page 1: Splash & Self-Check.
- * Asymmetric bottom-left broadcast sign-on screen (matte charcoal, high contrast).
- */
+/** Page 1: Splash & Self-Check. Centered logo with a loading bar. */
 class SplashView(context: Context) : LinearLayout(context) {
 
     private val statusText: TextView
+    private val bar: ProgressBar
+    private val logo: ImageView
+    private val float: ObjectAnimator
 
     init {
         orientation = VERTICAL
-        gravity = Gravity.BOTTOM or Gravity.START
+        gravity = Gravity.CENTER
         setBackgroundColor(TvColors.BG_CANVAS)
         applyTvOverscanPadding()
 
-        addView(createSignalRule(context, widthDp = 64))
-
-        val title = TextView(context).apply {
-            text = "STB Node Player"
-            setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(16), 0, dp(6))
+        logo = ImageView(context).apply {
+            setImageResource(R.drawable.logo_gerobox)
+            adjustViewBounds = true
+            contentDescription = "Gerobox"
+            scaleX = 0.6f
+            scaleY = 0.6f
+            alpha = 0f
         }
-        addView(title)
+        addView(logo, LayoutParams(dp(300), LayoutParams.WRAP_CONTENT))
+        logo.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setInterpolator(OvershootInterpolator(2f)).setDuration(600L)
 
-        val subtitle = TextView(context).apply {
-            text = "Mini-Videotron DePIN (Base Sepolia)"
-            setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-        }
-        addView(subtitle)
-
-        val progressRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(28), 0, 0)
+        float = ObjectAnimator.ofFloat(logo, View.TRANSLATION_Y, 0f, -dp(10).toFloat()).apply {
+            duration = 800L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
         }
 
-        val spinner = ProgressBar(context).apply {
-            isIndeterminate = true
-            indeterminateTintList = ColorStateList.valueOf(TvColors.ACCENT)
+        bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = ColorStateList.valueOf(TvColors.ACCENT)
+            progressBackgroundTintList = ColorStateList.valueOf(TvColors.BORDER)
+            scaleY = 2.5f
         }
-        progressRow.addView(
-            spinner,
-            LayoutParams(dp(24), dp(24)).apply {
-                marginEnd = dp(14)
-            },
-        )
+        addView(bar, LayoutParams(dp(260), LayoutParams.WRAP_CONTENT).apply { topMargin = dp(40) })
 
         statusText = TextView(context).apply {
-            text = "Memuat kunci perangkat..."
             setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
         }
-        progressRow.addView(statusText)
-
-        addView(progressRow)
+        addView(statusText, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
     }
 
-    fun setStatus(message: String) {
-        post { statusText.text = message }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        float.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        float.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    fun setStatus(message: String, percent: Int) {
+        statusText.text = message
+        ObjectAnimator.ofInt(bar, "progress", percent * 10).setDuration(600L).start()
     }
 }

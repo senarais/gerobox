@@ -43,7 +43,7 @@ class NetworkView(
         val heading = TextView(context).apply {
             text = "Perangkat belum terhubung ke WiFi atau LAN."
             setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (context.hasTouchscreen()) 26f else 34f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(12))
         }
@@ -58,7 +58,7 @@ class NetworkView(
         mainCol.addView(desc)
 
         val btnRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (context.hasTouchscreen()) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.START
         }
 
@@ -94,11 +94,11 @@ class NetworkView(
 
         val btnTech = createTvButton(
             context = context,
-            label = "Menu Teknisi",
+            label = "Menu Bantuan",
             primary = false,
             onClick = onOpenDiagnostics,
         )
-        addView(
+        if (!context.hasTouchscreen()) addView(
             btnTech,
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END),
         )

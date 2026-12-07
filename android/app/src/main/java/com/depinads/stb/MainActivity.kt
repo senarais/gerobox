@@ -4,10 +4,18 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -21,13 +29,20 @@ import com.depinads.stb.hardware.ScreenCapturer
 import com.depinads.stb.network.ApiClient
 import com.depinads.stb.network.HeartbeatManager
 import com.depinads.stb.network.LogQueue
+import com.depinads.stb.playback.AdOverlayService
 import com.depinads.stb.playback.AdScheduler
 import com.depinads.stb.playback.MediaCache
+import com.depinads.stb.ui.BottomNav
 import com.depinads.stb.ui.DiagnosticsDialog
 import com.depinads.stb.ui.NetworkView
 import com.depinads.stb.ui.PairingView
+import com.depinads.stb.ui.Brand
 import com.depinads.stb.ui.PlayerView
+import com.depinads.stb.ui.ScreenTitle
+import com.depinads.stb.ui.applyBrandFonts
 import com.depinads.stb.ui.SplashView
+import com.depinads.stb.ui.TvColors
+import com.depinads.stb.ui.hasTouchscreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,6 +78,10 @@ class MainActivity : AppCompatActivity() {
     private var pairingView: PairingView? = null
     private var playerView: PlayerView? = null
     private var diagnosticsDialog: DiagnosticsDialog? = null
+    private var bottomNav: BottomNav? = null
+    private var chromeBody: FrameLayout? = null
+    private var screenTitle: ScreenTitle? = null
+    private var helpPage: DiagnosticsDialog? = null
 
     private val okPressTimestamps = ArrayDeque<Long>(SECRET_TAP_COUNT + 1)
 
@@ -71,6 +90,7 @@ class MainActivity : AppCompatActivity() {
 
         // Crash watchdog for 24/7 unattended recovery
         BootReceiver.installCrashWatchdog(this)
+        Brand.load(this)
 
         // Fullscreen immersive + keep screen on
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -152,6 +172,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK && helpPage != null) {
+                closeHelp()
+                return true
+            }
             val isOkKey = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
                 event.keyCode == KeyEvent.KEYCODE_ENTER ||
                 event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
@@ -188,22 +212,24 @@ class MainActivity : AppCompatActivity() {
         clearActiveScreen()
         currentScreen = Screen.SPLASH
         val splash = SplashView(this)
+        splash.applyBrandFonts()
         rootContainer.addView(splash)
 
         activityScope.launch {
-            splash.setStatus("Memuat kunci perangkat (${keyManager.deviceAddress.take(10)}...)...")
+            splash.setStatus("Menyiapkan gerobak...", 30)
             delay(650L)
 
-            splash.setStatus("Memeriksa HDMI & WiFi...")
+            splash.setStatus("Mengecek TV dan internet...", 60)
             val hw = hardwareMonitor.readNow()
             delay(650L)
 
             if (hw.isOnline) {
-                splash.setStatus("Menyinkronkan waktu server...")
+                splash.setStatus("Menyamakan jam...", 85)
                 withContext(Dispatchers.IO) {
                     heartbeatManager.forceHeartbeat()
                 }
             }
+            splash.setStatus("Siap! Ayo mulai.", 100)
             delay(700L)
 
             routeAfterSelfCheck(hw.isOnline)
@@ -240,7 +266,7 @@ class MainActivity : AppCompatActivity() {
             },
             onOpenDiagnostics = { openDiagnosticsDialog() },
         )
-        rootContainer.addView(view)
+        showWithChrome(view, BottomNav.Tab.QR, scrollable = true)
     }
 
     private fun showPairingScreen() {
@@ -258,7 +284,7 @@ class MainActivity : AppCompatActivity() {
             onOpenDiagnostics = { openDiagnosticsDialog() },
         )
         pairingView = view
-        rootContainer.addView(view)
+        showWithChrome(view, BottomNav.Tab.QR, scrollable = true)
         view.start()
     }
 
@@ -282,11 +308,119 @@ class MainActivity : AppCompatActivity() {
             adScheduler = adScheduler,
         )
         playerView = view
-        rootContainer.addView(view)
+        showWithChrome(view, BottomNav.Tab.DEMO)
         view.start()
     }
 
+    /** Phones get a logo header and bottom navbar; the TV keeps the full screen for ads. */
+    private fun showWithChrome(screen: View, tab: BottomNav.Tab, scrollable: Boolean = false) {
+        if (!hasTouchscreen()) {
+            screen.applyBrandFonts()
+            rootContainer.addView(screen)
+            return
+        }
+        fun px(dp: Int) = (dp * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(TvColors.BG_CANVAS)
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.logo_gerobox)
+            adjustViewBounds = true
+            contentDescription = "Gerobox"
+        }
+        // Logo on the left, screen name on the right
+        val title = ScreenTitle(this)
+        screenTitle = title
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(logo, LinearLayout.LayoutParams(WRAP_CONTENT, px(40)))
+        header.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+        header.addView(title)
+        column.addView(
+            header,
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(px(20), px(16), px(20), px(12)) },
+        )
+        val body = if (scrollable) {
+            ScrollView(this).apply {
+                isFillViewport = true
+                addView(screen)
+            }
+        } else {
+            screen
+        }
+        val frame = FrameLayout(this).apply { addView(body) }
+        chromeBody = frame
+        column.addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        // One navbar instance for the whole activity so the drop can flow between screens
+        val nav = bottomNav
+            ?: BottomNav(this, onDemo = ::onNavDemo, onQr = ::onNavQr, onHelp = ::openDiagnosticsDialog)
+                .also { bottomNav = it }
+        (nav.parent as? ViewGroup)?.removeView(nav)
+        column.addView(
+            nav,
+            LinearLayout.LayoutParams(MATCH_PARENT, px(108)).apply { setMargins(px(12), 0, px(12), px(12)) },
+        )
+        column.applyBrandFonts()
+        rootContainer.addView(column)
+        nav.setActive(tab)
+        updateTitle()
+    }
+
+    private fun updateTitle() {
+        val title = screenTitle ?: return
+        when {
+            helpPage != null -> title.set("Menu", "Bantuan")
+            currentScreen == Screen.PAIRING -> title.set("Scan", "QR")
+            currentScreen == Screen.NETWORK -> title.set("Cek", "Internet")
+            prefs.demoMode -> title.set("Mode", "Demo")
+            else -> title.set("Layar", "Iklan")
+        }
+    }
+
+    private fun screenTab() = if (currentScreen == Screen.PLAYER) BottomNav.Tab.DEMO else BottomNav.Tab.QR
+
+    private fun closeHelp() {
+        val page = helpPage ?: return
+        helpPage = null
+        chromeBody?.removeView(page.content)
+        page.release()
+        bottomNav?.setActive(screenTab())
+        updateTitle()
+    }
+
+    private fun onNavDemo() {
+        val wasHelpOpen = helpPage != null
+        closeHelp()
+        if (currentScreen != Screen.PLAYER) {
+            prefs.demoMode = true
+            showPlayerScreen()
+        } else if (!wasHelpOpen) {
+            prefs.demoMode = !prefs.demoMode
+            updateTitle()
+            toast(if (prefs.demoMode) "Mode demo nyala: iklan lebih sering." else "Mode demo mati.")
+        }
+    }
+
+    private fun onNavQr() {
+        closeHelp()
+        if (currentScreen == Screen.PAIRING) return
+        if (prefs.isRegistered) {
+            toast("Box sudah terdaftar, tidak perlu scan QR lagi.")
+            return
+        }
+        heartbeatManager.stop()
+        logQueue.stop()
+        AdOverlayService.hideAdOverlay(this)
+        AdOverlayService.stopService(this)
+        showPairingScreen()
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
     private fun clearActiveScreen() {
+        closeHelp()
+        chromeBody = null
+        screenTitle = null
         playerView?.release()
         playerView = null
         pairingView?.release()
@@ -295,7 +429,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDiagnosticsDialog() {
-        if (diagnosticsDialog?.isShowing == true) return
+        if (diagnosticsDialog?.isShowing == true || helpPage != null) return
         val dialog = DiagnosticsDialog(
             context = this,
             deviceAddress = keyManager.deviceAddress,
@@ -322,11 +456,24 @@ class MainActivity : AppCompatActivity() {
                 }
             },
         )
+        // Phones: a page above the navbar, not a popup (the screen underneath keeps running)
+        val frame = chromeBody
+        if (frame != null) {
+            helpPage = dialog
+            dialog.content.isClickable = true // taps must not reach the screen underneath
+            frame.addView(dialog.content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            dialog.content.applyBrandFonts()
+            dialog.startRefreshing()
+            bottomNav?.setActive(BottomNav.Tab.HELP)
+            updateTitle()
+            return
+        }
         dialog.setOnDismissListener {
             diagnosticsDialog = null
             applyImmersiveFullscreen()
         }
         diagnosticsDialog = dialog
+        dialog.content.applyBrandFonts()
         dialog.show()
     }
 

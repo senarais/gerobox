@@ -1,15 +1,19 @@
 package com.depinads.stb.ui
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.depinads.stb.R
 import com.depinads.stb.core.AppPrefs
 import com.depinads.stb.crypto.Eip712Signer
 import com.depinads.stb.hardware.HardwareMonitor
@@ -51,9 +55,8 @@ class PairingView(
     private val pairingCode: String = generatePairingCode()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val statusText: TextView
-    private val hwInfoText: TextView
-    private val btnDemoSkip: Button
+    private val statusText = TextView(context)
+    private val hwInfoText = TextView(context)
 
     private var pollJob: Job? = null
     private var hwJob: Job? = null
@@ -61,6 +64,10 @@ class PairingView(
     private var pairedNotified = false
 
     init {
+        if (context.hasTouchscreen()) buildPhone() else buildTv()
+    }
+
+    private fun buildTv() {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(TvColors.BG_CANVAS)
@@ -80,10 +87,7 @@ class PairingView(
         }
 
         val qrSizePx = dp(236)
-        val qrPayload = JSONObject().apply {
-            put("device", deviceAddress)
-            put("code", pairingCode)
-        }.toString()
+        val qrPayload = qrPayload()
 
         val qrFrame = LinearLayout(context).apply {
             gravity = Gravity.CENTER
@@ -134,9 +138,7 @@ class PairingView(
 
         addView(
             leftCol,
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 0.42f).apply {
-                marginEnd = dp(32)
-            },
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 0.42f).apply { marginEnd = dp(32) },
         )
 
         // Right Column: Instructions + Live Status + Hardware line + Actions
@@ -186,7 +188,7 @@ class PairingView(
             setTextColor(TvColors.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         }
-        statusText = TextView(context).apply {
+        statusText.apply {
             text = "Menunggu scan dari Host..."
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
@@ -197,7 +199,7 @@ class PairingView(
         statusCard.addView(statusText)
         rightCol.addView(statusCard, tvRowParams(topMarginPx = dp(20)))
 
-        hwInfoText = TextView(context).apply {
+        hwInfoText.apply {
             text = "HDMI: Memeriksa...  |  WiFi: Memeriksa..."
             setTextColor(TvColors.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -209,7 +211,7 @@ class PairingView(
             orientation = HORIZONTAL
             gravity = Gravity.START
         }
-        btnDemoSkip = createTvButton(
+        val btnDemoSkip = createTvButton(
             context = context,
             label = "Masuk Mode Demo",
             primary = true,
@@ -220,7 +222,7 @@ class PairingView(
         )
         val btnTech = createTvButton(
             context = context,
-            label = "Menu Teknisi",
+            label = "Menu Bantuan",
             primary = false,
             onClick = onOpenDiagnostics,
         )
@@ -237,6 +239,101 @@ class PairingView(
 
         post { btnDemoSkip.requestFocus() }
     }
+
+    /** Phone: QR hero card, live status, then three numbered steps. Demo and help live in the navbar. */
+    private fun buildPhone() {
+        orientation = VERTICAL
+        setBackgroundColor(TvColors.BG_CANVAS)
+        setPadding(dp(20), 0, dp(20), dp(16))
+        fun row(top: Int) = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
+        fun wrap(top: Int) = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
+
+        val hero = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = rounded(TvColors.ACCENT, 28)
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+        }
+        hero.addView(context.text("Scan untuk daftar", 24f, Color.WHITE, Brand.display).apply { gravity = Gravity.CENTER })
+        val qr = ImageView(context).apply {
+            setImageBitmap(generateQrBitmap(qrPayload(), dp(190)))
+            background = rounded(Color.WHITE, 20)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            contentDescription = "QR pendaftaran box"
+        }
+        hero.addView(qr, LayoutParams(dp(214), dp(214)).apply { topMargin = dp(12) })
+        hero.addView(
+            context.text(pairingCode, 26f, TvColors.TEXT_PRIMARY, Brand.display).apply {
+                letterSpacing = 0.2f
+                background = rounded(Brand.HIGHLIGHT, 14)
+                setPadding(dp(18), dp(4), dp(14), dp(6))
+            },
+            wrap(12),
+        )
+        hero.addView(context.text("ID box ${shortAddress(deviceAddress)}", 13f, Color.WHITE), wrap(8))
+        addView(hero, row(0))
+
+        val statusCard = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Brand.SOFT_YELLOW, 20)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val clock = context.iconTile(R.drawable.ic_clock, TvColors.BG_SURFACE, TvColors.TEXT_PRIMARY, 40)
+        ObjectAnimator.ofFloat(clock, View.ROTATION, -10f, 10f).apply {
+            duration = 900L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            start()
+        }
+        statusCard.addView(clock)
+        val statusCol = LinearLayout(context).apply { orientation = VERTICAL }
+        statusText.apply {
+            text = "Menunggu scan dari Host..."
+            setTextColor(TvColors.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Brand.bold
+        }
+        hwInfoText.apply {
+            setTextColor(TvColors.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        statusCol.addView(statusText)
+        statusCol.addView(hwInfoText)
+        statusCard.addView(statusCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+        addView(statusCard, row(12))
+
+        addView(context.text("Cara daftar", 20f, font = Brand.display), row(18))
+        listOf(
+            "Buka Dashboard Host" to "Masuk dengan akun Google di HP pemilik.",
+            "Pilih Pasang Box" to "Scan QR di atas, isi lokasi dan jam buka.",
+            "Tunggu sebentar" to "Biarkan box menyala, selesai otomatis.",
+        ).forEachIndexed { i, (title, detail) ->
+            val card = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(TvColors.BG_SURFACE, 20, TvColors.BORDER)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            val tint = listOf(Brand.SOFT_ACCENT, Brand.SOFT_YELLOW, Brand.SOFT_OK)[i]
+            card.addView(
+                context.text("${i + 1}", 20f, font = Brand.display).apply {
+                    gravity = Gravity.CENTER
+                    background = rounded(tint, 14)
+                },
+                LayoutParams(dp(40), dp(40)),
+            )
+            val col = LinearLayout(context).apply { orientation = VERTICAL }
+            col.addView(context.text(title, 15f, font = Brand.bold))
+            col.addView(context.text(detail, 13f, TvColors.TEXT_SECONDARY))
+            card.addView(col, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+            addView(card, row(10))
+        }
+        animateIn()
+    }
+
+    private fun qrPayload(): String = JSONObject().apply {
+        put("device", deviceAddress)
+        put("code", pairingCode)
+    }.toString()
 
     fun start() {
         if (hwJob?.isActive != true) {
@@ -342,7 +439,8 @@ class PairingView(
         } else {
             "Offline"
         }
-        hwInfoText.text = "HDMI: $hdmiStr  |  WiFi: $wifiStr"
+        // Phones have no HDMI port, so only the connection matters to the person reading this
+        hwInfoText.text = if (context.hasTouchscreen()) "Internet: $wifiStr" else "HDMI: $hdmiStr  |  WiFi: $wifiStr"
     }
 
     private fun generateQrBitmap(content: String, sizePx: Int): Bitmap {
