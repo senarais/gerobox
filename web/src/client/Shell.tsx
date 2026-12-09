@@ -1,8 +1,10 @@
 'use client';
 
+import { faBars, faXmark } from '@fortawesome/free-solid-svg-icons';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { FaIcon } from './FaIcon';
 import { api } from './lib/api';
 import { signInWithGoogle, signOut, supabase } from './lib/auth';
 import { errMsg } from './lib/chain';
@@ -97,19 +99,26 @@ export default function Shell({ children }: { children: ReactNode }) {
           <Logo variant="gelap" />
         </Link>
         <button type="button" className="burger" popoverTarget="menu" aria-label="Buka menu">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          <FaIcon icon={faBars} />
+          <span>Menu</span>
         </button>
         {/* Layar kecil: sidebar (popover bawaan, tutup lewat Esc atau ketuk luar). Layar lebar: bagian dari navbar. */}
         <div className="drawer" id="menu" popover="auto" onClick={closeDrawer}>
           <button type="button" className="drawer-close" popoverTarget="menu" popoverTargetAction="hide" aria-label="Tutup menu">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            <FaIcon icon={faXmark} />
           </button>
           {/* blur: menu yang dibuka lewat fokus harus tertutup setelah tautannya dipilih. */}
-          <nav className="nav" onClick={() => (document.activeElement as HTMLElement | null)?.blur()}>
+          <nav
+            className="nav"
+            onClick={() => (document.activeElement as HTMLElement | null)?.blur()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') (document.activeElement as HTMLElement | null)?.blur();
+            }}
+          >
             <Link href="/" className={pathname === '/' ? 'on' : ''}>Beranda</Link>
             {MENUS.map((menu) => (
               <div className="menu" key={menu.label}>
-                <button type="button" className={menu.items.some(([href]) => href === pathname) ? 'on' : ''}>
+                <button type="button" aria-haspopup="true" className={menu.items.some(([href]) => href === pathname) ? 'on' : ''}>
                   {menu.label}
                 </button>
                 <div className="submenu">

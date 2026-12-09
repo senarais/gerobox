@@ -37,26 +37,35 @@ export default function Admin() {
   const [tab, setTab] = useState(1);
   // Semua aksi admin dijalankan server (operator); cukup login Google admin atau API key.
   const allowed = !!user?.isAdmin || hasKey;
-  const locked = <div className="state">Masuk dengan akun Google admin (ADMIN_EMAILS) atau isi Admin API Key.</div>;
+  const locked = <div className="state">Masuk dengan akun Google admin atau isi Admin API Key.</div>;
 
   return (
     <div className="stack">
       <h1>Panel Admin</h1>
-      <div className="card row">
-        <div className="field" style={{ flex: 1 }}>
-          <label htmlFor="k">Admin API Key (opsional, x-admin-api-key)</label>
+      <div className="card form-row">
+        <div className="field">
+          <label htmlFor="k">Admin API Key (opsional)</label>
           <input id="k" type="password" className="mono" value={key} onChange={(e) => setKey(e.target.value)} />
         </div>
-        <button className="btn" onClick={() => {
+        <button type="button" className="btn" onClick={() => {
           setAdminKey(key);
           setHasKey(!!key);
         }}>Simpan Key</button>
         <Badge kind={allowed ? 'ok' : 'err'}>{user?.isAdmin ? `Admin: ${user.email}` : hasKey ? 'Akses via API key' : 'Bukan admin'}</Badge>
       </div>
-      {!allowed && DEMO_MODE && <div className="alert">Tabel log ditolak tetap terbuka read-only (DEMO_MODE).</div>}
-      <div className="steps">
-        {['1. Log Ditolak Live', '2. Settle Queue', '3. Dispute', '4. Moderasi', '5. Penarikan', '6. Pembayaran'].map((t, i) => (
-          <button key={t} className={`btn sm ${tab === i + 1 ? 'black' : 'white'}`} onClick={() => setTab(i + 1)}>{t}</button>
+      {!allowed && DEMO_MODE && <div className="alert">Tabel log ditolak tampil read-only di mode demo.</div>}
+      <div className="tabs" role="tablist" aria-label="Menu Admin">
+        {['Log Ditolak', 'Antrean Settle', 'Sengketa', 'Moderasi', 'Penarikan', 'Pembayaran'].map((t, i) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === i + 1}
+            className={`btn sm ${tab === i + 1 ? 'black' : 'white'}`}
+            onClick={() => setTab(i + 1)}
+          >
+            {t}
+          </button>
         ))}
       </div>
       {tab === 1 && <RejectedLogs />}
@@ -90,10 +99,10 @@ function RejectedLogs() {
       <Async state={s} isEmpty={(d) => d.logs.length === 0} empty={<p>Belum ada log ditolak.</p>}>
         {(d) => (
           <div className="scroll"><table>
-            <thead><tr><th>Waktu</th><th>Box</th><th>Kampanye</th><th>Alasan</th><th>hpd_state</th><th>seq</th></tr></thead>
+            <thead><tr><th>Waktu</th><th>STB</th><th>Kampanye</th><th>Alasan</th><th>HDMI</th><th>Seq</th></tr></thead>
             <tbody>{d.logs.map((l) => (
               <tr key={l.id} className={now - Date.parse(l.createdAt) < 5000 ? 'fresh' : ''}>
-                <td>{fmtTime(l.createdAt)}<br /><span className="muted">played {fmtTime(l.playedAt)}</span></td>
+                <td>{fmtTime(l.createdAt)}<br /><span className="muted">Tayang {fmtTime(l.playedAt)}</span></td>
                 <td>{l.venueName}<br /><span className="mono muted">{short(l.deviceAddress)}</span></td>
                 <td className="mono">#{l.campaignId}</td>
                 <td><Badge kind="err">{l.rejectReason}</Badge></td>
@@ -120,15 +129,15 @@ function SettleQueue() {
       </div>
       <Async state={s} isEmpty={(d) => d.unsettled.length === 0} empty={<p>Tidak ada log valid yang menunggu settlement.</p>}>
         {(d) => (
-          <table>
-            <thead><tr><th>Kampanye</th><th>Box</th><th>Tayang</th><th>Estimasi Gross</th><th>Aksi</th></tr></thead>
+          <div className="scroll"><table>
+            <thead><tr><th>Kampanye</th><th>STB</th><th>Tayang</th><th>Estimasi Gross</th><th>Aksi</th></tr></thead>
             <tbody>{d.unsettled.map((u) => (
               <tr key={`${u.campaignId}-${u.deviceAddress}`}>
                 <td className="mono">#{u.campaignId}</td><td>{u.venueName}<br /><span className="mono muted">{short(u.deviceAddress)}</span></td>
                 <td className="mono">{u.unsettledPlays}</td><td className="mono">{idr(u.estimatedGrossIdr)}</td>
-                <td><ActionButton className="sm" label="Settle Sekarang (Demo)" run={() => settle({ campaignId: u.campaignId, deviceAddress: u.deviceAddress })} onDone={done} /></td>
+                <td><ActionButton className="sm" label="Settle Sekarang" run={() => settle({ campaignId: u.campaignId, deviceAddress: u.deviceAddress })} onDone={done} /></td>
               </tr>))}</tbody>
-          </table>
+          </table></div>
         )}
       </Async>
       {result && (
@@ -158,7 +167,7 @@ function Disputes() {
   const resolve = (p: Payout, slash: boolean) => api(`/admin/disputes/${p.payoutIdOnchain}/resolve`, { admin: true, body: { slash } });
   return (
     <div className="card stack">
-      <h3>Payout dalam Challenge Window / Dispute</h3>
+      <h3>Payout dalam Masa Verifikasi & Sengketa</h3>
       <Async state={s} isEmpty={(d) => d.pendingPayouts.length === 0} empty={<p>Tidak ada payout aktif.</p>}>
         {(d) => (
           <div className="scroll"><table>
@@ -169,15 +178,15 @@ function Disputes() {
                 <tr key={p.payoutIdOnchain}>
                   <td className="mono">#{p.payoutIdOnchain}</td><td className="mono">#{p.campaignId}</td><td className="mono">{short(p.hostAddress)}</td>
                   <td className="mono">{idr(p.hostAmountIdr)}</td><td>{fmtTime(p.unlockAt)}</td>
-                  <td>{p.disputed ? <Badge kind="err">Disputed</Badge> : <Badge kind="warn">Window</Badge>}{p.disputeReason && <div className="muted">{p.disputeReason}</div>}</td>
+                  <td>{p.disputed ? <Badge kind="err">Sengketa</Badge> : <Badge kind="warn">Verifikasi</Badge>}{p.disputeReason && <div className="muted">{p.disputeReason}</div>}</td>
                   <td className="stack">
                     {!p.disputed && (
-                      <ActionButton className="sm" label="Flag Dispute" disabled={!locked} run={() => flag(p)} onDone={s.reload} />
+                      <ActionButton className="sm" label="Tandai Sengketa" disabled={!locked} run={() => flag(p)} onDone={s.reload} />
                     )}
                     {p.disputed && (
                       <>
-                        <ActionButton className="sm red" label="Slash (Kembalikan ke Pengiklan)" confirm={`Slash payout #${p.payoutIdOnchain}? Dana kembali ke anggaran pengiklan.`} run={() => resolve(p, true)} onDone={s.reload} />
-                        <ActionButton className="sm green" label="Unlock (Bebaskan ke Host)" confirm={`Bebaskan payout #${p.payoutIdOnchain} ke host?`} run={() => resolve(p, false)} onDone={s.reload} />
+                        <ActionButton className="sm red" label="Batalkan & Kembalikan Dana" confirm={`Batalkan payout #${p.payoutIdOnchain}? Dana kembali ke anggaran pengiklan.`} run={() => resolve(p, true)} onDone={s.reload} />
+                        <ActionButton className="sm green" label="Bebaskan ke Pemilik TV" confirm={`Bebaskan payout #${p.payoutIdOnchain} ke pemilik TV?`} run={() => resolve(p, false)} onDone={s.reload} />
                       </>
                     )}
                   </td>
@@ -268,7 +277,7 @@ function Withdrawals() {
   return (
     <div className="card stack scroll">
       <h3>Penarikan Saldo Host</h3>
-      <p className="muted">Transfer manual ke rekening host, lalu tandai Sudah Ditransfer. Tolak = saldo kembali ke host.</p>
+      <p className="muted">Transfer manual ke rekening pemilik TV, lalu tandai Sudah Ditransfer. Jika ditolak, saldo kembali otomatis.</p>
       <Async state={s} isEmpty={(d) => d.length === 0} empty={<p>Belum ada permintaan penarikan.</p>}>
         {(rows) => (
           <table>
@@ -298,7 +307,7 @@ function Payments() {
   const s = useAsync(() => api<{ payments: PaymentRow[] }>('/admin/payments', { admin: true }).then((r) => r.payments), [], 10000);
   return (
     <div className="card stack scroll">
-      <h3>Pembayaran Midtrans (Sandbox)</h3>
+      <h3>Pembayaran Midtrans</h3>
       <Async state={s} isEmpty={(d) => d.length === 0} empty={<p>Belum ada order.</p>}>
         {(rows) => (
           <table>

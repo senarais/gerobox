@@ -3,6 +3,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import type { Hex } from 'viem';
+import { WarungTvScene } from '../Illustrations';
 import { api } from '../lib/api';
 import { DEMO_MODE, errMsg } from '../lib/chain';
 import { CATEGORY_LABEL, fmtTime, hh, idr, short, toIdr } from '../lib/format';
@@ -89,7 +90,7 @@ function ListInner({ u }: { u: User }) {
           </table>
         </div>
       )}
-      <Async state={s} isEmpty={(d) => d.length === 0} empty={<><p>Belum ada kampanye.</p><a className="btn" href="/advertiser/new">Buat Kampanye Pertama</a></>}>
+      <Async state={s} isEmpty={(d) => d.length === 0} empty={<><WarungTvScene /><p>Belum ada kampanye.</p><a className="btn" href="/advertiser/new">Buat Kampanye Pertama</a></>}>
         {(rows) => (
           <>
             <div className="grid">
@@ -250,19 +251,19 @@ function Wizard() {
 
       {step === 1 && (
         <>
-          <div className="card row">
+          <div className="card form-row">
             <div className="field" style={{ flex: 2 }}><label htmlFor="s">Cari lokasi / nama</label><input id="s" value={filter.search} onChange={(e) => setFilter({ ...filter, search: e.target.value })} /></div>
-            <div className="field" style={{ flex: 1 }}><label htmlFor="c">Kategori</label>
+            <div className="field"><label htmlFor="c">Kategori</label>
               <select id="c" value={filter.category} onChange={(e) => setFilter({ ...filter, category: e.target.value })}>
                 <option value="">Semua</option>{Object.entries(CATEGORY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select></div>
-            <div className="field" style={{ flex: 1 }}><label htmlFor="o">Buka di jam</label><input id="o" type="number" min={0} max={23} value={filter.openAt} onChange={(e) => setFilter({ ...filter, openAt: e.target.value })} /></div>
+            <div className="field"><label htmlFor="o">Buka di jam</label><input id="o" type="number" min={0} max={23} value={filter.openAt} onChange={(e) => setFilter({ ...filter, openAt: e.target.value })} /></div>
             <label className="row" style={{ textTransform: 'none' }}><input type="checkbox" checked={filter.liveOnly} onChange={(e) => setFilter({ ...filter, liveOnly: e.target.checked })} /> Hanya Online & HDMI Aktif</label>
           </div>
           <Async state={devices} isEmpty={(d) => d.devices.length === 0} empty={<p>Tidak ada layar aktif yang cocok dengan filter.</p>}>
             {(d) => (
               <div className="scroll"><table>
-                <thead><tr><th>Pilih</th><th>Venue</th><th>Status</th><th>Jam Buka</th><th>Tarif</th><th>Sisa Slot</th></tr></thead>
+                <thead><tr><th>Pilih</th><th>Tempat</th><th>Status</th><th>Jam Buka</th><th>Tarif</th><th>Sisa Slot</th></tr></thead>
                 <tbody>{d.devices.filter((x) => !filter.liveOnly || (x.online && x.hdmiConnected)).map((x) => (
                   <tr key={x.address}>
                     <td><input type="checkbox" aria-label={`pilih ${x.name}`} checked={selected.includes(x.address)}
@@ -270,8 +271,8 @@ function Wizard() {
                     <td><b>{x.name}</b><br /><span className="muted">{CATEGORY_LABEL[x.category]} · {x.locationLabel}</span></td>
                     <td><Badge kind={x.online ? 'ok' : 'err'}>{x.online ? 'Online' : 'Offline'}</Badge> <Badge kind={x.hdmiConnected ? 'ok' : 'err'}>{x.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
                     <td className="mono">{hh(x.openHour)} - {hh(x.closeHour % 24)}</td>
-                    <td className="mono">R {idr(x.regularPrice)} · P {idr(x.primePrice)}</td>
-                    <td className="mono">R {x.availableSlotsSummary.regularAvailable} · P {x.availableSlotsSummary.primeAvailable}</td>
+                    <td className="mono">Reg {idr(x.regularPrice)} · Prime {idr(x.primePrice)}</td>
+                    <td className="mono">Reg {x.availableSlotsSummary.regularAvailable} · Prime {x.availableSlotsSummary.primeAvailable}</td>
                   </tr>))}</tbody>
               </table></div>
             )}
@@ -281,8 +282,8 @@ function Wizard() {
             <div className="card stack">
               <div className="row">
                 <b>Tier:</b>
-                <button className={`btn sm ${tier === 'REGULAR' ? 'black' : 'white'}`} onClick={() => { setTier('REGULAR'); setRange(null); }}>Reguler (Off-Peak)</button>
-                <button className={`btn sm ${tier === 'PRIME' ? 'black' : 'white'}`} onClick={() => { setTier('PRIME'); setRange(null); }}>Prime Time</button>
+                <button type="button" className={`btn sm ${tier === 'REGULAR' ? 'black' : 'white'}`} onClick={() => { setTier('REGULAR'); setRange(null); }}>Reguler</button>
+                <button type="button" className={`btn sm ${tier === 'PRIME' ? 'black' : 'white'}`} onClick={() => { setTier('PRIME'); setRange(null); }}>Prime Time</button>
                 <span className="muted">Klik jam awal lalu jam akhir.</span>
               </div>
               <Async state={slots}>
@@ -295,7 +296,7 @@ function Wizard() {
                         <button key={m.hour} type="button" disabled={!usable} onClick={() => pickHour(m.hour)}
                           className={`hour ${!m.isOpen ? 'closed' : ''} ${m.tier === 'PRIME' ? 'prime' : ''} ${sel ? 'sel' : ''}`}>
                           <b>{hh(m.hour)}</b>
-                          {!m.isOpen ? 'Tutup' : m.tier === 'MIXED' ? 'tier campur' : m.available === 0 ? `Penuh 0/${m.max}` : `Tersisa ${m.available}/${m.max}`}
+                          {!m.isOpen ? 'Tutup' : m.tier === 'MIXED' ? 'Tier campur' : m.available === 0 ? `Penuh 0/${m.max}` : `Tersisa ${m.available}/${m.max}`}
                         </button>
                       );
                     })}
@@ -304,15 +305,15 @@ function Wizard() {
               </Async>
               {range && !rangeOk && <div className="alert">Rentang harus buka di semua layar, tier sama, dan masih ada kuota.</div>}
               {rangeOk && (
-                <div className="row">
+                <div className="form-row">
                   <div className="field"><label htmlFor="sp">Slot per jam (1-{maxBuy})</label>
                     <input id="sp" type="number" min={1} max={maxBuy} value={slotsPerHour} onChange={(e) => setSlotsPerHour(Math.max(1, Math.min(maxBuy, +e.target.value)))} /></div>
-                  <button className="btn sm pink" onClick={() => setSlotsPerHour(maxBuy)}>Borong Penuh (Full Share-of-Voice)</button>
+                  <button type="button" className="btn sm pink" onClick={() => setSlotsPerHour(maxBuy)}>Ambil Semua Slot</button>
                   <span className="mono">Tarif terkunci: {idr(pricePerPlay)} / tayang</span>
                   {priceMismatch && <Badge kind="warn">Tarif layar berbeda, dipakai tarif tertinggi</Badge>}
                 </div>
               )}
-              <button className="btn" disabled={!rangeOk || slotsPerHour > maxBuy} onClick={() => setStep(2)}>Lanjut</button>
+              <div><button type="button" className="btn" disabled={!rangeOk || slotsPerHour > maxBuy} onClick={() => setStep(2)}>Lanjut</button></div>
             </div>
           )}
         </>
@@ -326,12 +327,12 @@ function Wizard() {
             {media && <div className="muted">Materi terunggah · {(media.sizeBytes / 1024).toFixed(0)} KB</div>}
             <div className="row">
               <b>Format:</b>
-              <button className={`btn sm ${format === 'FULLSCREEN' ? 'black' : 'white'}`} onClick={() => setFormat('FULLSCREEN')}>Fullscreen 15d</button>
-              <button className={`btn sm ${format === 'LBAR' ? 'black' : 'white'}`} onClick={() => setFormat('LBAR')}>Letter-L (L-Bar)</button>
+              <button type="button" className={`btn sm ${format === 'FULLSCREEN' ? 'black' : 'white'}`} onClick={() => setFormat('FULLSCREEN')}>Fullscreen (15 dtk)</button>
+              <button type="button" className={`btn sm ${format === 'LBAR' ? 'black' : 'white'}`} onClick={() => setFormat('LBAR')}>Letter-L</button>
             </div>
             <div className="row">
-              <button className="btn white" onClick={() => setStep(1)}>Kembali</button>
-              <button className="btn" disabled={!media || !title.trim()} onClick={() => setStep(3)}>Lanjut</button>
+              <button type="button" className="btn white" onClick={() => setStep(1)}>Kembali</button>
+              <button type="button" className="btn" disabled={!media || !title.trim()} onClick={() => setStep(3)}>Lanjut</button>
             </div>
           </div>
           <TvPreview media={media} format={format} />
@@ -350,16 +351,18 @@ function Wizard() {
                 ))}
               </div>
             )}
-            <ActionButton className="black" label={`Bayar ${idr(budgetIdr)} via Midtrans`} disabled={!step3Ok} run={payAndCreate} />
-            <button className="btn white" onClick={() => setStep(2)}>Kembali</button>
+            <div className="row">
+              <ActionButton className="black" label={`Bayar ${idr(budgetIdr)} via Midtrans`} disabled={!step3Ok} run={payAndCreate} />
+              <button type="button" className="btn white" onClick={() => setStep(2)}>Kembali</button>
+            </div>
           </div>
           <div className="card y stack">
             <h3>Ringkasan Biaya</h3>
-            <div>{selected.length} box · {tier === 'PRIME' ? 'Prime Time' : 'Reguler'} · <span className="mono">{range ? `${hh(range[0])} - ${hh(range[1])}` : '-'}</span> · {slotsPerHour} slot/jam</div>
-            <div>Format: {format === 'LBAR' ? 'Letter-L' : 'Fullscreen 15d'}</div>
+            <div>{selected.length} STB · {tier === 'PRIME' ? 'Prime Time' : 'Reguler'} · <span className="mono">{range ? `${hh(range[0])} - ${hh(range[1])}` : '-'}</span> · {slotsPerHour} slot/jam</div>
+            <div>Format: {format === 'LBAR' ? 'Letter-L' : 'Fullscreen (15 dtk)'}</div>
             <div className="mono">Tarif {idr(pricePerPlay)} / tayang · Anggaran {idr(budgetIdr)}</div>
             <div className="mono">Estimasi maks tayang: {pricePerPlay > 0n ? (budgetIdr / pricePerPlay).toString() : '-'}</div>
-            <p className="muted">Bayar lewat Midtrans (QRIS, VA, e-wallet, kartu). Anggaran hanya terpakai untuk tayangan yang lolos verifikasi; setiap tagihan tercatat sebagai bukti yang tidak bisa diubah.</p>
+            <p className="muted">Pembayaran lewat Midtrans (QRIS, VA, e-wallet, kartu). Saldo hanya terpakai untuk tayangan yang lolos verifikasi.</p>
           </div>
         </div>
       )}
@@ -426,7 +429,7 @@ function TvPreview({ media, format }: { media: Media | null; format: 'FULLSCREEN
         <span className="sample">Contoh</span>
         <div className="safe" />
       </div>
-      <span className="muted">Garis putus-putus = 5% TV overscan safe area.</span>
+      <span className="muted">Garis putus-putus = area aman tepi layar TV.</span>
     </div>
   );
 }
@@ -470,7 +473,11 @@ export function AdvertiserDetail({ id }: { id: string }) {
             <div className="grid">
               <div className="card g"><div className="muted">Tayang Valid</div><div className="big mono">{d.totals.validPlays}</div></div>
               <div className={`card ${d.totals.rejectedPlays > 0 ? 'r' : ''}`}><div className="muted">Log Ditolak</div><div className="big mono">{d.totals.rejectedPlays}</div></div>
-              <div className="card y"><div className="muted">Anggaran Terpakai / Sisa</div><div className="big mono">{idr(d.totals.spentIdr)} / {idr(d.totals.remainingBudgetIdr)}</div></div>
+              <div className="card y">
+                <div className="muted">Sisa Anggaran</div>
+                <div className="big mono">{idr(d.totals.remainingBudgetIdr)}</div>
+                <span className="stat-sub mono">Terpakai: {idr(d.totals.spentIdr)}</span>
+              </div>
               <div className="card b"><div className="muted">Bukti Screenshot</div><div className="big mono">{d.screenshots.length}</div></div>
             </div>
 
@@ -499,7 +506,7 @@ export function AdvertiserDetail({ id }: { id: string }) {
 
             <div className="card">
               <h3>Galeri Screenshot Bukti Tayang</h3>
-              {d.screenshots.length === 0 ? <div className="state">Belum ada screenshot. Screenshot pertama muncul di tayangan pertama tiap box.</div> : (
+              {d.screenshots.length === 0 ? <div className="state">Belum ada screenshot. Muncul otomatis saat tayangan pertama di tiap STB.</div> : (
                 <div className="gallery">{d.screenshots.map((sh) => (
                   <figure key={sh.id}>
                     <a href={sh.url} target="_blank" rel="noreferrer"><img src={sh.url} alt={`screenshot ${sh.venueName}`} /></a>
@@ -514,10 +521,10 @@ export function AdvertiserDetail({ id }: { id: string }) {
             </div>
 
             <div className="card scroll">
-              <h3>Riwayat Tagihan (tercatat di blockchain)</h3>
+              <h3>Riwayat Tagihan</h3>
               {d.settlements.length === 0 ? <div className="state">Belum ada tagihan.</div> : (
                 <table>
-                  <thead><tr><th>No.</th><th>Box</th><th>Tayang</th><th>Bagian Host</th><th>Kode Bukti</th><th>Status</th><th>Catatan Permanen</th></tr></thead>
+                  <thead><tr><th>No.</th><th>STB</th><th>Tayang</th><th>Bagian Host</th><th>Kode Bukti</th><th>Status</th><th>Bukti</th></tr></thead>
                   <tbody>{d.settlements.map((x) => (
                     <tr key={x.payoutIdOnchain}>
                       <td className="mono">#{x.payoutIdOnchain}</td><td className="mono">{short(x.deviceAddress)}</td><td className="mono">{x.plays}</td><td className="mono">{idr(x.amountIdr)}</td>

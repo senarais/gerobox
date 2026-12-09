@@ -33,10 +33,11 @@ function Stb() {
     <svg viewBox="0 0 600 260" role="img" aria-label="Set top box gerobox, layarnya menulis STB Connected">
       <rect className="stb-foot" x="56" y="238" width="70" height="16" rx="6" />
       <rect className="stb-foot" x="474" y="238" width="70" height="16" rx="6" />
-      <path className="stb-face" d="M4 166H596V218Q596 244 568 244H32Q4 244 4 218Z" />
-      <path className="stb-lip" d="M102 8H498Q522 8 530 28L594 164Q604 188 576 188H24Q-4 188 6 164L70 28Q78 8 102 8Z" />
-      {/* Logo tidak ikut diperspektifkan (tidak boleh diregangkan). Lebar 270/600 menjaga minimum 120 px di HP. */}
-      <image href="/brand/gerobox-tv-gerobak-gelap.png" x="165" y="56" width="270" height="82" />
+      <path className="stb-face" d="M4 176H596V218Q596 244 568 244H32Q4 244 4 218Z" />
+      <path
+        className="stb-lip"
+        d="M102 8H498Q522 8 530 28L592 162C596 170 596 174 596 176C596 184 588 188 572 188H28C12 188 4 184 4 176C4 174 4 170 8 162L70 28Q78 8 102 8Z"
+      />
       {[46, 68, 90].map((x) => (
         <circle key={x} className="stb-pin" cx={x} cy="216" r="6" />
       ))}
@@ -87,6 +88,54 @@ export function useFit(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
+/** Pita melengkung organik di latar Hero (opsi hybrid: pita lembut + 1 garis sinyal halus). */
+function HeroStripes() {
+  return (
+    <div className="hero-stripes" aria-hidden="true">
+      <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <g className="stripes-up">
+          <g className="r5">
+            <path className="ribbon-corner" d="M-30 145C28 96 86 38 140 -25L-30 -25Z" />
+          </g>
+          <g className="r1">
+            <path
+              className="ribbon-soft"
+              d="M-40 250C250 245 480 205 760 155C1010 110 1165 55 1270 -20L1385 -20C1255 82 1060 165 785 215C500 266 250 322 -40 335Z"
+            />
+          </g>
+        </g>
+        <g className="stripes-down">
+          <g className="r2">
+            <path
+              className="ribbon-warm"
+              d="M-40 445C285 432 505 520 755 562C1015 606 1255 695 1500 820L1500 940C1235 805 995 705 735 662C490 622 275 545 -40 572Z"
+            />
+            <path className="ribbon-track" d="M-40 508C280 492 500 575 745 612C1005 652 1245 752 1500 882" />
+            <path className="ribbon-signal" d="M-40 508C280 492 500 575 745 612C1005 652 1245 752 1500 882" />
+            <path
+              className="ribbon-lock"
+              pathLength={100}
+              d="M-40 508C280 492 500 575 745 612C1005 652 1245 752 1500 882"
+            />
+          </g>
+          <g className="r3">
+            <path
+              className="ribbon-soft"
+              d="M1480 65C1360 185 1295 315 1300 445C1305 565 1375 655 1480 745L1480 635C1405 565 1375 495 1375 425C1375 320 1410 230 1480 155Z"
+            />
+          </g>
+          <g className="r4">
+            <path
+              className="ribbon-soft"
+              d="M-40 765C120 755 245 785 425 925L270 925C155 845 65 832 -40 845Z"
+            />
+          </g>
+        </g>
+      </svg>
+    </div>
+  );
+}
+
 export function Hero() {
   const ref = useRef<HTMLElement>(null);
   // --k = animasi nyala 0..1, --c = "Cara kerja" menutupi hero 0..1, --dy = geser STB ke tengah (px), --z = tambahan skala.
@@ -115,11 +164,7 @@ export function Hero() {
     <section className="hero" ref={ref}>
       <div className="hero-pin">
         <div className="hero-copy">
-          <h1>Ubah STB Bekas Rp150 Ribu Jadi Penghasilan Dari TV Usaha Anda.</h1>
-          <p>
-            Pasang di TV warung kopi, tempat pangkas rambut, atau klinik. Iklan tampil di TV, Anda dapat uang. Mau
-            pasang iklan juga mudah: masuk pakai akun Google, bayar pakai QRIS, transfer bank, atau dompet digital.
-          </p>
+          <h1>Ubah STB Bekas Jadi Penghasilan Dari TV Usaha Anda.</h1>
           <div className="row">
             <a className="btn black" href="/advertiser/new">Pasang Iklan Sekarang</a>
             <a className="btn white" href="/host/pair">Daftarkan TV Saya</a>
@@ -127,7 +172,16 @@ export function Hero() {
         </div>
         <div className="hero-stb">
           <Stb />
+          <div className="stb-brand" aria-hidden="true">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/gerobox-tv-gerobak-gelap.png" alt="" />
+          </div>
         </div>
+      </div>
+      <HeroStripes />
+      <div className="tv-shut" aria-hidden="true">
+        <span className="tv-beam" />
+        <span className="tv-dot" />
       </div>
     </section>
   );

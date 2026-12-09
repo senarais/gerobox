@@ -1,12 +1,11 @@
+import 'allo-font';
 import type { Metadata } from 'next';
-import { DM_Sans, JetBrains_Mono, Lilita_One } from 'next/font/google';
+import { IBM_Plex_Mono } from 'next/font/google';
 import type { ReactNode } from 'react';
 import Shell from '@/client/Shell';
 import './globals.css';
 
-const lilita = Lilita_One({ weight: '400', subsets: ['latin'], variable: '--font-lilita', display: 'swap' });
-const dmSans = DM_Sans({ weight: ['400', '500', '600', '700'], subsets: ['latin'], variable: '--font-dm-sans', display: 'swap' });
-const jetbrains = JetBrains_Mono({ subsets: ['latin'], variable: '--font-jetbrains', display: 'swap' });
+const ibmMono = IBM_Plex_Mono({ weight: ['400', '500', '600'], subsets: ['latin'], variable: '--font-ibm-mono', display: 'swap' });
 
 export const metadata: Metadata = {
   title: 'gerobox',
@@ -15,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="id" className={`${lilita.variable} ${dmSans.variable} ${jetbrains.variable}`}>
+    <html lang="id" className={ibmMono.variable}>
       <body>
         <Shell>{children}</Shell>
       </body>

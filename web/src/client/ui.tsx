@@ -1,6 +1,9 @@
 'use client';
 
+import { faCheck, faCopy } from '@fortawesome/free-solid-svg-icons';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { FaIcon } from './FaIcon';
+import { WarungTvScene } from './Illustrations';
 import { signInWithGoogle } from './lib/auth';
 import { errMsg, txUrl } from './lib/chain';
 import { short } from './lib/format';
@@ -54,7 +57,7 @@ export function Async<T>(p: {
   children: (d: T) => ReactNode;
 }) {
   const { data, error, loading, reload } = p.state;
-  if (loading && data === undefined) return <div className="skeleton" aria-busy="true" />;
+  if (loading && data === undefined) return <div className="skeleton" role="status" aria-busy="true" aria-label="Memuat data..." />;
   if (error && data === undefined)
     return (
       <div className="state err" role="alert">
@@ -105,7 +108,7 @@ export function ActionButton(p: {
   const busy = phase === 'busy';
   return (
     <span className="stack" style={{ display: 'inline-block' }}>
-      <button className={`btn ${p.className ?? ''}`} disabled={p.disabled || busy} onClick={go}>
+      <button type="button" className={`btn ${p.className ?? ''}`} disabled={p.disabled || busy} onClick={go}>
         {busy ? 'Memproses...' : p.label}
       </button>
       {phase === 'err' && <div className="alert">{msg}</div>}
@@ -114,12 +117,20 @@ export function ActionButton(p: {
 }
 
 export function Hash({ v, n = 6 }: { v?: string | null; n?: number }) {
+  const [copied, setCopied] = useState(false);
   if (!v) return <span className="mono">-</span>;
+  const copy = () => {
+    void navigator.clipboard.writeText(v).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
   return (
     <span className="mono" title={v}>
-      {short(v, n)}{' '}
-      <button className="btn sm white" aria-label="Salin" onClick={() => navigator.clipboard.writeText(v)}>
-        salin
+      {short(v, n)}
+      <button type="button" className="copy-btn" data-copied={copied ? '1' : undefined} aria-label="Salin" onClick={copy}>
+        <FaIcon icon={copied ? faCheck : faCopy} className="copy-ic" />
+        <span>{copied ? 'Tersalin' : 'Salin'}</span>
       </button>
     </span>
   );
@@ -143,10 +154,11 @@ export function Badge({ kind, children }: { kind: 'ok' | 'warn' | 'err' | 'info'
 
 export function NeedUser({ children }: { children: (u: User) => ReactNode }) {
   const { user, ready } = useUser();
-  if (!ready) return <div className="skeleton" aria-busy="true" />;
+  if (!ready) return <div className="skeleton" role="status" aria-busy="true" aria-label="Memuat akun..." />;
   if (!user)
     return (
       <div className="state">
+        <WarungTvScene />
         <p>Masuk dulu untuk melanjutkan.</p>
         <button className="btn black" onClick={() => signInWithGoogle()}>
           Masuk dengan Google

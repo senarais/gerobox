@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { isAddress } from 'viem';
+import { StbPairingScene } from '../Illustrations';
 import { api } from '../lib/api';
 import { errMsg } from '../lib/chain';
 import { CATEGORY_LABEL, countdown, fmtTime, hh, idr, toIdr } from '../lib/format';
@@ -77,18 +78,18 @@ function HostListInner() {
   return (
     <div className="stack">
       <div className="row between">
-        <h1>Box Saya</h1>
-        <a className="btn" href="/host/pair">+ Tambah Box</a>
+        <h1>STB Saya</h1>
+        <a className="btn" href="/host/pair">+ Tambah STB</a>
       </div>
       <Async
         state={s}
         isEmpty={(d) => d.devices.length === 0}
-        empty={<><p>Belum ada STB terdaftar di akun ini.</p><a className="btn" href="/host/pair">Scan QR & Daftarkan Box Pertama</a></>}
+        empty={<><StbPairingScene /><p>Belum ada STB terdaftar di akun ini.</p><a className="btn" href="/host/pair">Scan QR & Daftarkan STB Pertama</a></>}
       >
         {(d) => (
           <>
             <div className="card y row between">
-              <span><b>{d.devices.filter((x) => x.online).length}</b> box online</span>
+              <span><b>{d.devices.filter((x) => x.online).length}</b> STB online</span>
               <a href="/host/earnings">Saldo bisa ditarik: <b className="mono">{idr(d.summary.availableIdr)}</b></a>
             </div>
             <div className="grid">
@@ -111,15 +112,17 @@ function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
         <Badge kind={d.status === 'ACTIVE' ? 'ok' : 'warn'}>{d.status}</Badge>
       </div>
       <div className="muted">{CATEGORY_LABEL[d.category]} · {d.locationLabel || '-'}</div>
-      <div className="muted">ID Box <Hash v={d.address} /></div>
       <div className="row">
         <Badge kind={d.online ? 'ok' : 'err'}>{d.online ? 'Online' : 'Offline'}</Badge>
-        <Badge kind={d.hdmiConnected ? 'ok' : 'err'}>{d.hdmiConnected ? 'HDMI Terhubung' : 'HDMI Terputus'}</Badge>
-        <Badge kind={d.anomalyFlag ? 'err' : 'ok'}>{d.anomalyFlag ? 'TV/WiFi Berubah' : 'Lokasi Sesuai'}</Badge>
-        {!d.registeredOnchain && <Badge kind="warn">Menunggu Pendaftaran</Badge>}
+        <Badge kind={d.hdmiConnected ? 'ok' : 'err'}>{d.hdmiConnected ? 'HDMI Aktif' : 'HDMI Putus'}</Badge>
+        {d.anomalyFlag && <Badge kind="err">Lokasi Berubah</Badge>}
+        {!d.registeredOnchain && <Badge kind="warn">Menunggu Aktif</Badge>}
       </div>
-      <div className="muted">
-        TV: {d.edidLabel ?? '-'} · WiFi: {d.wifiSsid ?? '-'} · Heartbeat: {fmtTime(d.lastHeartbeatAt)} · seq {d.lastSeq}
+      <div className="meta-list">
+        <span>ID <Hash v={d.address} /></span>
+        <span>TV: {d.edidLabel ?? '-'}</span>
+        <span>WiFi: {d.wifiSsid ?? '-'}</span>
+        <span>Aktif: {fmtTime(d.lastHeartbeatAt)}</span>
       </div>
       <div>Jam buka <b className="mono">{hh(d.openHour)} - {hh(d.closeHour % 24)}</b> · Prime <span className="mono">{prime}</span></div>
       <div className="mono">Reguler {idr(d.regularPrice)} · Prime {idr(d.primePrice)} · Maks {d.maxSlotsPerHour} slot/jam</div>
@@ -127,12 +130,12 @@ function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
         {d.registeredOnchain && (
           <ActionButton
             className={d.status === 'ACTIVE' ? 'red sm' : 'green sm'}
-            label={d.status === 'ACTIVE' ? 'Jeda Box' : 'Aktifkan Box'}
+            label={d.status === 'ACTIVE' ? 'Jeda STB' : 'Aktifkan STB'}
             run={() => api(`/devices/${d.address}`, { method: 'PATCH', body: { status: d.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' } })}
             onDone={reload}
           />
         )}
-        <button className="btn sm white" onClick={() => setEdit(!edit)}>Edit Jadwal & Tarif</button>
+        <button type="button" className="btn sm white" onClick={() => setEdit(!edit)}>Edit Jadwal & Tarif</button>
       </div>
       {edit && <EditDevice d={d} onDone={() => { setEdit(false); reload(); }} />}
     </div>
@@ -149,16 +152,16 @@ function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
     maxSlotsPerHour: d.maxSlotsPerHour,
   });
   return (
-    <div className="card b">
-      <div className="row">
+    <div className="card b stack">
+      <div className="form-row">
         <div className="field"><label htmlFor="eo">Buka</label><input id="eo" type="number" min={0} max={23} value={f.openHour} onChange={(e) => setF({ ...f, openHour: +e.target.value })} /></div>
         <div className="field"><label htmlFor="ec">Tutup</label><input id="ec" type="number" min={1} max={24} value={f.closeHour} onChange={(e) => setF({ ...f, closeHour: +e.target.value })} /></div>
         <div className="field"><label htmlFor="em">Maks slot/jam</label><input id="em" type="number" min={1} max={12} value={f.maxSlotsPerHour} onChange={(e) => setF({ ...f, maxSlotsPerHour: +e.target.value })} /></div>
       </div>
-      <div className="field"><label htmlFor="ep">Jam Prime (koma)</label><input id="ep" value={f.primeHours} onChange={(e) => setF({ ...f, primeHours: e.target.value })} /></div>
-      <div className="row">
-        <div className="field"><label htmlFor="er">Tarif Reguler (Rp)</label><input id="er" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
-        <div className="field"><label htmlFor="epr">Tarif Prime (Rp)</label><input id="epr" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
+      <div className="field"><label htmlFor="ep">Jam Prime (pisah koma)</label><input id="ep" value={f.primeHours} onChange={(e) => setF({ ...f, primeHours: e.target.value })} /></div>
+      <div className="form-row">
+        <div className="field"><label htmlFor="er">Tarif reguler (Rp)</label><input id="er" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
+        <div className="field"><label htmlFor="epr">Tarif prime (Rp)</label><input id="epr" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
       </div>
       <ActionButton
         label="Simpan"
@@ -245,37 +248,40 @@ function PairWizard() {
 
   return (
     <div className="stack">
-      <h1>Pasang Box</h1>
+      <h1>Pasang STB</h1>
       <Steps step={status?.registered ? 4 : step} labels={['Scan QR STB', 'Profil Tempat Usaha', 'Hubungkan STB']} />
 
       {step === 1 && (
         <div className="card">
-          <p className="muted">Scan QR di layar TV dengan kamera HP, lalu tempel hasilnya di sini (atau isi kode & ID box manual).</p>
+          <div className="pair-hero">
+            <StbPairingScene />
+            <p className="muted">Scan QR di layar TV lalu tempel hasilnya di sini, atau isi kode dan ID STB secara manual.</p>
+          </div>
           <div className="field">
-            <label htmlFor="qr">Isi QR (JSON / URL)</label>
-            <input id="qr" className="mono" value={qr} placeholder='{"device":"0x...","code":"A7K9P2"}' onChange={(e) => {
+            <label htmlFor="qr">Hasil scan QR</label>
+            <input id="qr" className="mono" value={qr} placeholder="Tempel teks atau tautan QR di sini" onChange={(e) => {
               setQr(e.target.value);
               const p = parseQr(e.target.value);
               if (p) { setDevice(p.device); setCode(p.code.toUpperCase()); }
             }} />
           </div>
-          <div className="field"><label htmlFor="code">Kode Pairing (6 Karakter)</label><input id="code" className="mono" value={code} maxLength={6} onChange={(e) => setCode(e.target.value.toUpperCase())} /></div>
-          <div className="field"><label htmlFor="dev">ID Box (tertera di layar TV)</label><input id="dev" className="mono" value={device} onChange={(e) => setDevice(e.target.value.trim())} /></div>
-          {!devOk && device && <div className="alert">ID box tidak valid.</div>}
-          <button className="btn" disabled={!devOk || !codeOk} onClick={() => setStep(2)}>Lanjut</button>
+          <div className="field"><label htmlFor="code">Kode pairing (6 karakter)</label><input id="code" className="mono" value={code} maxLength={6} onChange={(e) => setCode(e.target.value.toUpperCase())} /></div>
+          <div className="field"><label htmlFor="dev">ID STB (di layar TV)</label><input id="dev" className="mono" value={device} onChange={(e) => setDevice(e.target.value.trim())} /></div>
+          {!devOk && device && <div className="alert">ID STB tidak valid.</div>}
+          <button type="button" className="btn" disabled={!devOk || !codeOk} onClick={() => setStep(2)}>Lanjut</button>
         </div>
       )}
 
       {step === 2 && (
         <div className="card">
           <div className="field"><label htmlFor="n">Nama Tempat Usaha</label><input id="n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-          <div className="row">
-            <div className="field" style={{ flex: 1 }}><label htmlFor="cat">Kategori</label>
+          <div className="form-row field">
+            <div className="field"><label htmlFor="cat">Kategori</label>
               <select id="cat" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
                 {Object.entries(CATEGORY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
-            <div className="field" style={{ flex: 1 }}><label htmlFor="tz">Timezone</label>
+            <div className="field"><label htmlFor="tz">Zona Waktu</label>
               <select id="tz" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>
                 <option value="Asia/Jakarta">WIB · Asia/Jakarta</option>
                 <option value="Asia/Makassar">WITA · Asia/Makassar</option>
@@ -284,33 +290,36 @@ function PairWizard() {
             </div>
           </div>
           <div className="field"><label htmlFor="loc">Lokasi / Kecamatan & Kota</label><input id="loc" value={f.locationLabel} onChange={(e) => setF({ ...f, locationLabel: e.target.value })} /></div>
-          <div className="row">
+          <div className="form-row field">
             <div className="field"><label htmlFor="oh">Jam Buka</label><input id="oh" type="number" min={0} max={23} value={f.openHour} onChange={(e) => setF({ ...f, openHour: +e.target.value })} /></div>
             <div className="field"><label htmlFor="ch">Jam Tutup</label><input id="ch" type="number" min={1} max={24} value={f.closeHour} onChange={(e) => setF({ ...f, closeHour: +e.target.value })} /></div>
             <div className="field"><label htmlFor="ms">Maks Slot/Jam</label><input id="ms" type="number" min={1} max={12} value={f.maxSlotsPerHour} onChange={(e) => setF({ ...f, maxSlotsPerHour: +e.target.value })} /></div>
           </div>
-          <label>Jam Prime Time</label>
-          <div className="hours" style={{ marginBottom: 14 }}>
-            {Array.from({ length: 24 }, (_, h) => h)
-              .filter((h) => h >= f.openHour && h < f.closeHour)
-              .map((h) => {
-                const on = f.primeHours.includes(h);
-                return (
-                  <button key={h} type="button" className={`hour ${on ? 'sel' : ''}`} aria-pressed={on}
-                    onClick={() => setF({ ...f, primeHours: on ? f.primeHours.filter((x) => x !== h) : [...f.primeHours, h].sort((a, b) => a - b) })}>
-                    <b>{hh(h)}</b>{on ? 'PRIME' : 'reguler'}
-                  </button>
-                );
-              })}
+          <div className="field">
+            <label>Jam Prime Time</label>
+            <div className="hours">
+              {Array.from({ length: 24 }, (_, h) => h)
+                .filter((h) => h >= f.openHour && h < f.closeHour)
+                .map((h) => {
+                  const on = f.primeHours.includes(h);
+                  return (
+                    <button key={h} type="button" className={`hour ${on ? 'sel' : ''}`} aria-pressed={on}
+                      onClick={() => setF({ ...f, primeHours: on ? f.primeHours.filter((x) => x !== h) : [...f.primeHours, h].sort((a, b) => a - b) })}>
+                      <b>{hh(h)}</b>{on ? 'Prime' : 'Reguler'}
+                    </button>
+                  );
+                })}
+            </div>
           </div>
-          <div className="row">
-            <div className="field"><label htmlFor="rp">Tarif Reguler / tayang (Rp)</label><input id="rp" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
-            <div className="field"><label htmlFor="pp">Tarif Prime / tayang (Rp)</label><input id="pp" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
+          <div className="form-row field">
+            <div className="field"><label htmlFor="rp">Tarif reguler / tayang (Rp)</label><input id="rp" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
+            <div className="field"><label htmlFor="pp">Tarif prime / tayang (Rp)</label><input id="pp" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
           </div>
           {err && <div className="alert">{err}</div>}
           <div className="row">
-            <button className="btn white" onClick={() => setStep(1)}>Kembali</button>
+            <button type="button" className="btn white" onClick={() => setStep(1)}>Kembali</button>
             <button
+              type="button"
               className="btn"
               disabled={f.name.trim().length < 3 || f.closeHour <= f.openHour}
               onClick={async () => {
@@ -350,23 +359,22 @@ function PairWizard() {
         <div className="card stack">
           {status?.registered ? (
             <div className="ok-msg">
-              Box berhasil terdaftar. <a className="btn sm white" href="/host">Lihat Daftar Box</a>
+              STB berhasil terdaftar. <a className="btn sm white" href="/host">Lihat Daftar STB</a>
             </div>
           ) : (
             <>
               <p>
-                <b>{status?.signature ? 'STB terhubung. Mendaftarkan box...' : 'Menunggu STB terhubung...'}</b> Biarkan STB menyala dan tersambung internet;
-                identitas box dicatat otomatis, tidak perlu konfirmasi apa pun.
+                <b>{status?.signature ? 'STB terhubung. Mendaftarkan...' : 'Menunggu STB terhubung...'}</b> Biarkan STB menyala dan terhubung ke internet. Pendaftaran berjalan otomatis.
               </p>
               {status?.signature && (
-                <table><tbody>
-                  <tr><th>Box</th><td className="mono">{device}</td></tr>
+                <div className="scroll"><table><tbody>
+                  <tr><th>ID STB</th><td className="mono">{device}</td></tr>
                   <tr><th>Identitas TV</th><td><Hash v={status.edidHash} /></td></tr>
                   <tr><th>Identitas WiFi</th><td><Hash v={status.wifiBssidHash} /></td></tr>
                   <tr><th>Jam Buka</th><td className="mono">{hh(f.openHour)} - {hh(f.closeHour % 24)}</td></tr>
-                </tbody></table>
+                </tbody></table></div>
               )}
-              {!polling && <button className="btn" onClick={() => setPollStart(Date.now())}>Cek Lagi</button>}
+              {!polling && <button type="button" className="btn" onClick={() => setPollStart(Date.now())}>Cek Lagi</button>}
             </>
           )}
         </div>
@@ -403,12 +411,12 @@ function Earnings() {
               <div className="card y">
                 <div className="muted">Masa Tunggu</div>
                 <div className="big mono">{idr(d.summary.pendingIdr)}</div>
-                <p className="muted">Pendapatan masuk saldo setelah masa verifikasi selesai tanpa sengketa.</p>
+                <p className="muted">Masuk saldo setelah verifikasi selesai.</p>
               </div>
               <div className="card b">
-                <div className="muted">Total Pendapatan · Sudah Ditarik</div>
+                <div className="muted">Total Pendapatan</div>
                 <div className="big mono">{idr(d.summary.totalEarnedIdr)}</div>
-                <span className="mono">{idr(d.summary.withdrawnIdr)}</span>
+                <span className="stat-sub mono">Sudah ditarik: {idr(d.summary.withdrawnIdr)}</span>
               </div>
             </div>
 
@@ -432,7 +440,7 @@ function Earnings() {
             <h2>Rincian Pendapatan</h2>
             {d.payouts.length === 0 ? <div className="state">Belum ada pendapatan. Muncul setelah tayangan iklan diverifikasi.</div> : (
               <div className="scroll"><table>
-                <thead><tr><th>Kampanye</th><th>Box</th><th>Tayang</th><th>Bagian Anda (80%)</th><th>Status</th><th>Catatan Permanen</th></tr></thead>
+                <thead><tr><th>Kampanye</th><th>STB</th><th>Tayang</th><th>Bagian Anda (80%)</th><th>Status</th><th>Bukti</th></tr></thead>
                 <tbody>{d.payouts.map((p) => {
                   const unlocked = !p.disputed && !p.slashed && now >= Date.parse(p.unlockAt);
                   return (
@@ -459,11 +467,11 @@ function WithdrawForm({ available, onDone }: { available: bigint; onDone: () => 
   return (
     <div className="card stack">
       <h3>Tarik Saldo ke Rekening</h3>
-      <div className="row">
+      <div className="form-row">
         <div className="field"><label htmlFor="wa">Nominal (Rp, min 10.000)</label><input id="wa" className="mono" inputMode="numeric" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></div>
-        <button className="btn sm white" disabled={available < 10_000n} onClick={() => setF({ ...f, amount: available.toString() })}>Semua</button>
+        <button type="button" className="btn sm white" disabled={available < 10_000n} onClick={() => setF({ ...f, amount: available.toString() })}>Semua</button>
       </div>
-      <div className="row">
+      <div className="form-row">
         <div className="field"><label htmlFor="wb">Bank / E-wallet</label><input id="wb" value={f.bankName} placeholder="BCA" onChange={(e) => setF({ ...f, bankName: e.target.value })} /></div>
         <div className="field"><label htmlFor="wn">Nomor Rekening</label><input id="wn" className="mono" inputMode="numeric" value={f.accountNumber} onChange={(e) => setF({ ...f, accountNumber: e.target.value.trim() })} /></div>
         <div className="field"><label htmlFor="wh">Nama Pemilik</label><input id="wh" value={f.accountHolder} onChange={(e) => setF({ ...f, accountHolder: e.target.value })} /></div>
@@ -475,7 +483,7 @@ function WithdrawForm({ available, onDone }: { available: bigint; onDone: () => 
         run={() => api('/withdrawals', { body: { amountIdr: amount.toString(), bankName: f.bankName.trim(), accountNumber: f.accountNumber, accountHolder: f.accountHolder.trim() } })}
         onDone={() => { setF({ ...f, amount: '' }); onDone(); }}
       />
-      <span className="muted">Penarikan diproses manual oleh admin, biasanya 1x24 jam kerja.</span>
+      <span className="muted">Proses transfer maks. 1x24 jam kerja.</span>
     </div>
   );
 }

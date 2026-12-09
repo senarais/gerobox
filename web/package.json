@@ -16,7 +16,9 @@
     "e2e": "tsx --env-file=.env.local scripts/e2e.ts"
   },
   "dependencies": {
+    "@fortawesome/free-solid-svg-icons": "^7.3.1",
     "@supabase/supabase-js": "^2.120.0",
+    "allo-font": "^1.2.4",
     "jose": "^5.9.6",
     "next": "^16.5.0",
     "react": "^19.2.0",
