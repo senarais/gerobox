@@ -35,9 +35,9 @@
 7. [Model Ekonomi & Dayparting](#model-ekonomi--dayparting)
 8. [Smart Contracts (Base Sepolia)](#smart-contracts-base-sepolia)
 9. [Tech Stack](#tech-stack)
-10. [Struktur Repository](#struktur-repository)
-11. [Panduan Menjalankan Lokal](#panduan-menjalankan-lokal)
-12. [Alur Demo Juri (±4 Menit)](#alur-demo-juri-4-menit)
+10. [Spesifikasi Perangkat STB](#spesifikasi-perangkat-stb)
+11. [Struktur Repository](#struktur-repository)
+12. [Panduan Menjalankan Lokal](#panduan-menjalankan-lokal)
 
 ---
 
@@ -111,45 +111,19 @@ Semua screenshot di bawah ini diambil langsung dari aplikasi web produksi (`gero
 ## Arsitektur Sistem
 
 ```mermaid
-flowchart TB
-    subgraph STB["1. Physical STB Node (Kotlin / Android 12 - ZTE B860H V5.0)"]
-        HW["HardwareMonitor (hpd_state, EDID, WiFi BSSID)"]
-        KEY["KeyManager & Eip712Signer (Keystore secp256k1)"]
-        PLAY["PlayerView & AdOverlayService (Media3 ExoPlayer + PixelCopy)"]
-        QUEUE["HeartbeatManager & LogQueue (Offline Retry)"]
-    end
-
-    subgraph WEB["2. Web Dashboard & Verifier Backend (Next.js 16 on Vercel)"]
-        UI["Frontend App Router (Landing, Host, Advertiser, Admin)"]
-        AUTH["Supabase Google OAuth -> Keyless Account ID"]
-        PAY["Midtrans Snap API & SHA-512 Webhook"]
-        VER["PlayLog Verifier (7 Rules Fail-Fast) & Challenge Scheduler"]
-        AGG["Merkle Aggregator, Settler & Lazy Event Indexer (viem)"]
-    end
-
-    subgraph DATA["3. Database & Storage (Supabase)"]
-        PG["PostgreSQL + Atomic RPC (record_play_log, register_campaign, host_balance)"]
-        STG["Supabase Storage (Media & Screenshot) / Pinata IPFS"]
-    end
-
-    subgraph CHAIN["4. Proof Ledger (Base Sepolia - Chain ID 84532)"]
-        REG["DeviceRegistry.sol (Device Identity & Active Status)"]
-        ESC["CampaignEscrow.sol (Campaign Record, 80/20 Settlement, proofRoot, Dispute)"]
-    end
-
-    UI --> AUTH
-    UI --> PAY
-    PAY --> PG
-    HW --> PLAY
-    PLAY --> KEY
-    KEY --> QUEUE
-    QUEUE -- "Heartbeat, Screenshot & Signed PlayLog (HTTPS)" --> VER
-    VER -- "7-Rule Check & Atomic Lock" --> PG
-    PLAY -- "Upload PixelCopy JPEG (640x360)" --> STG
-    AGG -- "Reads Valid Unsettled Logs" --> PG
-    AGG -- "registerDevice / createCampaign / settle / dispute (Operator Tx)" --> REG
-    AGG -- "settle(plays, hostAmount, proofRoot)" --> ESC
+flowchart LR
+    USER["Host & Pengiklan (Web / Google Login)"] -->|"Buat Kampanye & Bayar IDR"| PAY["Midtrans Snap"]
+    USER -->|"Pairing QR & Dashboard"| API["Next.js API + Supabase (Verifier & DB)"]
+    PAY -->|"Webhook Lunas"| API
+    STB["STB Android 12 (ExoPlayer + Hardware Check)"] -->|"Playlist & Heartbeat"| API
+    STB -->|"Screenshot + PlayLog EIP-712"| API
+    API -->|"DeviceRegistry & Merkle proofRoot"| CHAIN["Base Sepolia (On-Chain Proof Ledger)"]
 ```
+
+- **STB Node (`android/`)**: Memutar iklan (*Overlay* / *Dedicated*), membaca sinyal fisik (`hpd_state`, EDID TV, WiFi BSSID), mengambil bukti layar (`PixelCopy`), dan menandatangani log dengan `secp256k1`.
+- **Web & Verifier (`web/`)**: Autentikasi Google tanpa wallet, pembayaran Rupiah via Midtrans, validasi 7 aturan anti-fraud, dan aggregator Merkle root.
+- **Database & Storage (Supabase)**: PostgreSQL dengan row-locked RPC (`record_play_log`, `register_campaign`, `host_balance`) serta penyimpanan media/screenshot.
+- **Proof Ledger (`contracts/`)**: Kontrak `DeviceRegistry` & `CampaignEscrow` di Base Sepolia untuk audit publik `proofRoot` dan bagi hasil 80/20.
 
 ---
 
@@ -158,48 +132,37 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Host as Pemilik TV (Host)
-    actor Adv as Pengiklan (UMKM)
-    participant STB as STB Android (B860H)
-    participant API as Next.js Backend + Supabase
-    participant Midtrans as Midtrans Snap (IDR)
-    participant Chain as Base Sepolia Contracts
+    participant User as Host / Pengiklan
+    participant STB as STB Android (TV)
+    participant Backend as Next.js + Supabase + Midtrans
+    participant Chain as Base Sepolia
 
-    rect rgb(251, 244, 230)
-        Note over Host,Chain: Fase 1 — Pairing 2-Langkah Anti Front-Running
-        STB->>STB: Generate secp256k1 keypair & baca EDID + WiFi BSSID
-        STB-->>Host: Tampilkan QR (deviceAddress + pairingCode)
-        Host->>API: Login Google -> isi profil venue & jam buka -> POST pairing-init
-        STB->>API: Poll pairing-status -> terima hostAddress
-        STB->>API: Sign keccak256(host, chainId, registry) -> kirim signature
-        API->>Chain: DeviceRegistry.registerDevice(device, host, sig)
-    end
+    Note over User,Chain: 1. Pairing STB
+    STB-->>User: Tampilkan QR & kode pairing
+    User->>Backend: Login Google, scan QR & isi jam buka
+    STB->>Backend: Kirim signature pairing + hash EDID/BSSID
+    Backend->>Chain: registerDevice()
 
-    rect rgb(251, 244, 230)
-        Note over Adv,Chain: Fase 2 — Buat Kampanye & Pembayaran Rupiah
-        Adv->>API: Pilih target layar, tier/slot jam, upload video/gambar
-        API->>Midtrans: Buat transaksi Snap (IDR)
-        Adv->>Midtrans: Bayar via QRIS / VA / E-Wallet (Sandbox)
-        Midtrans->>API: Webhook SHA-512 terverifikasi -> status ACTIVE
-        API->>Chain: CampaignEscrow.createCampaign(advertiser, mediaHash, budgetIdr, ...)
-    end
+    Note over User,Chain: 2. Buat Kampanye & Bayar IDR
+    User->>Backend: Pilih TV, slot jam & upload materi iklan
+    User->>Backend: Bayar IDR via Midtrans Snap -> aktif
+    Backend->>Chain: createCampaign()
 
-    rect rgb(251, 244, 230)
-        Note over STB,Chain: Fase 3 — Tayang Iklan, Capture & Verifikasi Berlapis
-        STB->>API: Heartbeat (hpd_state, BSSID, EDID) -> terima captureNonce acak
-        STB->>STB: Putar iklan 15s (Overlay / Dedicated) + cek HDMI 0/7/15s
-        STB->>API: Detik ke-5: PixelCopy (640x360 JPEG) -> upload screenshotHash
-        STB->>API: Selesai 100% -> sign EIP-712 PlayLog -> POST /api/logs
-        API->>API: Jalankan 7 aturan verifier + RPC record_play_log
-    end
+    Note over User,Chain: 3. Tayang & Proof-of-Display
+    STB->>Backend: Ambil playlist & heartbeat (hpd_state, nonce)
+    STB->>STB: Putar iklan 15s (cek HDMI 0/7/15s + PixelCopy detik ke-5)
+    STB->>Backend: Kirim screenshot + PlayLog (EIP-712)
+    Backend->>Backend: Cek 7 aturan verifier -> VALID / REJECTED
 
-    rect rgb(251, 244, 230)
-        Note over Host,Chain: Fase 4 — Settlement Merkle & Penarikan Saldo
-        API->>Chain: CampaignEscrow.settle(campaignId, device, plays, proofRoot)
-        Note right of Chain: Split 80% Host / 20% Platform · Challenge Window aktif
-        Host->>API: Ajukan penarikan saldo IDR (setelah unlockAt lewat)
-    end
+    Note over User,Chain: 4. Settlement & Withdraw 80/20
+    Backend->>Chain: settle(plays, proofRoot)
+    User->>Backend: Tarik saldo host IDR setelah Challenge Window
 ```
+
+1. **Pairing STB**: Box membuat keypair lokal, lalu host cukup login Google & scan QR untuk mendaftarkan identitas perangkat dan profil lokasi.
+2. **Kampanye & Bayar IDR**: Pengiklan memilih layar + jam tayang (*Reguler*/*Prime*) dan membayar langsung dalam Rupiah lewat Midtrans.
+3. **Tayang & Bukti**: STB memutar iklan 15 detik, memastikan HDMI aktif, menangkap bukti layar `PixelCopy`, dan mengirim `PlayLog` bertanda tangan EIP-712.
+4. **Settlement 80/20**: Server mengagregasi log valid menjadi Merkle `proofRoot` ke Base Sepolia; setelah *challenge window* selesai, **80%** saldo siap ditarik host.
 
 ---
 
@@ -274,6 +237,25 @@ Seluruh smart contract ditulis dengan **Solidity 0.8.24** + **OpenZeppelin** men
 | **Auth & Pembayaran** | Supabase Auth (Google OAuth), Midtrans Snap API + Webhook (IDR) | Login 1-klik tanpa wallet, konversi deterministik `uid -> accountId`, pembayaran kampanye Rupiah. |
 | **Smart Contracts** | Solidity `0.8.24`, Foundry (`forge`, `anvil`), OpenZeppelin `AccessControl` & `ECDSA`, Base Sepolia | Registry perangkat terverifikasi, proof ledger kampanye & settlement Merkle, dispute governance. |
 | **Hardware Teruji** | ZTE ZXV10 B860H V5.0 (Amlogic `g12a`, Android 12, WiFi 5 GHz) | Pengujian nyata *hardware hotplug* HDMI (`amhdmitx0`), EDID TV Samsung, `PixelCopy` video surface, & kontrol D-Pad remote. |
+
+---
+
+## Spesifikasi Perangkat STB
+
+Aplikasi STB Gerobox dirancang ringan agar dapat menghidupkan kembali STB bekas TV berlangganan maupun Android TV Box ekonomis:
+
+| Komponen | Spesifikasi Minimum | Spesifikasi Rekomendasi (Teruji) |
+|---|---|---|
+| **Sistem Operasi** | Android 7.0 (API 24 — `minSdk` untuk `PixelCopy` & Android Keystore) | Android 12 / Android TV (API 31+ — mendukung penuh fingerprint EDID via `Display.getDeviceProductInfo()`) |
+| **Chipset / SoC** | Quad-core ARM dengan hardware H.264 decoder (Media3 ExoPlayer) | Amlogic `g12a` / S905X2+ (ekspos path fisik `/sys/class/amhdmitx/amhdmitx0/hpd_state`) |
+| **RAM** | 1 GB (cukup untuk *Dedicated Mode*) | 2 GB atau lebih (lancar untuk *Overlay Mode* di atas YouTube / Spotify) |
+| **Penyimpanan** | Minimal 1 GB ruang kosong (APK + cache iklan lokal maks 500 MB) | 8 GB internal (minimal 2 GB ruang kosong) |
+| **Output Video** | HDMI 720p (`1280×720`) | HDMI 1080p (`1920×1080`) + dukungan HDMI-CEC (*Anynet+*) |
+| **Konektivitas** | WiFi 2.4 GHz atau kabel LAN (Ethernet) | WiFi 5 GHz + lokasi stabil untuk *WiFi BSSID Lock* |
+| **Izin & Akses** | `SYSTEM_ALERT_WINDOW` (Overlay) & `ACCESS_FINE_LOCATION` (BSSID) | STB *Unlocked* dengan `hpd_state` terbaca & izin `ACCESS_BACKGROUND_LOCATION` aktif |
+| **Contoh Perangkat** | STB Android 7–11 *unlocked* (HDMI pakai fallback `DisplayManager`) | **ZTE ZXV10 B860H V5.0** (RAM 2 GB / ROM 8 GB, Android 12 — teruji langsung) |
+
+> **Catatan Kompatibilitas Minimum**: Pada perangkat di bawah Android 12 (API < 31) atau non-Amlogic, aplikasi tetap berjalan normal — pengecekan HDMI otomatis beralih ke fallback `DisplayManager.getDisplay()`, dan `edidHash` bernilai `0x00...00` (`ZERO_BYTES32`). Untuk menjalankan *Overlay Mode* di latar belakang aplikasi hiburan lain, RAM **2 GB** sangat disarankan agar sistem tidak menghentikan `AdOverlayService`.
 
 ---
 
@@ -362,18 +344,6 @@ adb shell am start -n com.depinads.stb/.MainActivity
 ```
 
 > **Tip Pengujian di STB**: Tekan tombol **OK / Enter 5x cepat** pada remote STB (atau ketuk tab **Bantuan** di HP) untuk membuka `Menu Bantuan` (telemetri real-time, cek `PixelCopy`, toggle Mode Demo, simulasi log 03:00 WIB, dan ubah Backend URL).
-
----
-
-## Alur Demo Juri (±4 Menit)
-
-1. **Perangkat Fisik (`0:00`)**: Tunjukkan unit **ZTE B860H V5.0** terpasang ke TV. Aplikasi langsung boot dengan chassis **Gerobox**, tampilkan QR pairing atau langsung status **LIVE / MODE DEMO** di atas layar.
-2. **Buat Kampanye UMKM (`0:30`)**: Buka [gerobox-web.vercel.app](https://gerobox-web.vercel.app), login Google, pilih target TV usaha & tier jam buka, unggah materi iklan, dan selesaikan pembayaran IDR via **Midtrans Snap Sandbox** (otomatis tercatat ke `CampaignEscrow.createCampaign` di Base Sepolia).
-3. **Proof-of-Display Live (`1:15`)**: STB otomatis memutar iklan 15 detik (*Overlay* di atas YouTube/app lain atau *Dedicated L-Bar*), lalu di detik ke-5 mengambil frame layar dengan **`PixelCopy`** dan mengirim `PlayLog` bertanda tangan **EIP-712**. Screenshot langsung muncul di dashboard pengiklan.
-4. **Simulasi Anti-Fraud (`2:00`)**:
-   - **Cabut kabel HDMI** di tengah tayangan → playback langsung berhenti & log tercatat `HDMI_DISCONNECTED`.
-   - **Kirim simulasi log jam 03:00 pagi** dari Menu Bantuan STB (atau tombol `t` di `stb-sim`) → server langsung menolak dengan **`OUTSIDE_OPERATING_HOURS`**.
-5. **Settlement On-Chain & Bagi Hasil (`3:00`)**: Admin/cron memicu settlement → Merkle `proofRoot` masuk ke `CampaignEscrow.settle()` di Base Sepolia (`80%` masuk saldo host setelah `CHALLENGE_WINDOW` 30 detik selesai).
 
 ---
 
