@@ -8,9 +8,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -48,7 +50,7 @@ import java.util.TimeZone
 
 /**
  * Page 5: Hidden Diagnostics & Operator Console.
- * TV: shown as a dialog (OK/Enter 5x), 100% D-Pad navigable.
+ * TV: shown as a dialog (OK/Enter 5x), floating dark top bar + Warung Hangat cards, 100% D-Pad navigable.
  * Phone: never shown as a dialog; [content] is embedded as a page above the bottom navbar.
  */
 class DiagnosticsDialog(
@@ -91,22 +93,75 @@ class DiagnosticsDialog(
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setCancelable(true)
 
+        val phone = context.hasTouchscreen()
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(TvColors.BG_CANVAS)
-            applyTvOverscanPadding()
+            if (phone) {
+                setPadding(dp(16), dp(4), dp(16), 0)
+            } else {
+                applyTvOverscanPadding()
+            }
         }
-        val phone = context.hasTouchscreen()
-        if (phone) root.setPadding(dp(20), dp(4), dp(20), 0)
 
-        val header = TextView(context).apply {
-            text = "Menu Bantuan"
-            setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(12))
+        if (!phone) {
+            val topRight = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val topLabel = TextView(context).apply {
+                text = "Menu Bantuan"
+                setTextColor(TvColors.TV_TEXT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Brand.bold
+                setPadding(0, 0, dp(12), 0)
+            }
+            val btnTopClose = createTvButton(
+                context = context,
+                label = "Tutup",
+                primary = false,
+                darkSurface = true,
+                onClick = { dismiss() },
+            )
+            topRight.addView(topLabel)
+            topRight.addView(btnTopClose)
+            root.addView(
+                createFloatingTopBar(context, topRight),
+                tvRowParams().apply { bottomMargin = dp(14) },
+            )
         }
-        if (!phone) root.addView(header) // phones show the screen name next to the logo
+
+        // `.ok-msg` style feedback bar (BG_SURFACE + 1dp BORDER + 4dp left STATUS_OK bar)
+        val feedbackBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = createPanelBg(
+                fillColor = TvColors.BG_SURFACE,
+                strokeColor = TvColors.BORDER,
+                radiusDp = 10,
+                strokeDp = 1f,
+                context = context,
+            )
+        }
+        feedbackBar.addView(
+            View(context).apply {
+                background = GradientDrawable().apply {
+                    setColor(TvColors.STATUS_OK)
+                    val r = dp(10).toFloat()
+                    cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+                }
+            },
+            LinearLayout.LayoutParams(dp(4), LinearLayout.LayoutParams.MATCH_PARENT),
+        )
+        actionFeedbackText = TextView(context).apply {
+            text = "Siap. Pilih salah satu tombol."
+            setTextColor(TvColors.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 14f else 13.5f)
+            typeface = Brand.semibold
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        feedbackBar.addView(actionFeedbackText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(feedbackBar, tvRowParams().apply { bottomMargin = dp(12) })
 
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -118,7 +173,8 @@ class DiagnosticsDialog(
             background = createPanelBg(
                 fillColor = TvColors.BG_SURFACE,
                 strokeColor = TvColors.BORDER,
-                radiusDp = 6,
+                radiusDp = 12,
+                strokeDp = 1f,
                 context = context,
             )
             setPadding(dp(18), dp(16), dp(18), dp(16))
@@ -126,40 +182,28 @@ class DiagnosticsDialog(
 
         val telTitle = TextView(context).apply {
             text = "Kondisi box"
-            setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(TvColors.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 18f else 16f)
+            typeface = if (phone) Brand.display else Brand.bold
         }
         leftCol.addView(telTitle)
 
         telemetryText = TextView(context).apply {
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.MONOSPACE
             setLineSpacing(dp(4).toFloat(), 1f)
-            setPadding(0, dp(8), 0, dp(12))
+            setPadding(0, dp(10), 0, dp(12))
         }
         leftCol.addView(telemetryText)
-        actionFeedbackText = TextView(context).apply {
-            text = "Siap. Pilih salah satu tombol."
-            setTextColor(TvColors.STATUS_OK)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        if (phone) {
-            actionFeedbackText.background = root.rounded(Brand.SOFT_OK, 16)
-            actionFeedbackText.setPadding(dp(14), dp(10), dp(14), dp(10))
-            actionFeedbackText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        }
-        // above both columns so the result of a tap is always visible
-        root.addView(actionFeedbackText, tvRowParams().apply { bottomMargin = dp(10) })
 
         previewContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = createPanelBg(
                 fillColor = TvColors.BG_CANVAS,
                 strokeColor = TvColors.BORDER,
-                radiusDp = 4,
+                radiusDp = 10,
+                strokeDp = 1f,
                 context = context,
             )
             setPadding(dp(10), dp(10), dp(10), dp(10))
@@ -182,30 +226,34 @@ class DiagnosticsDialog(
         leftCol.addView(previewContainer)
 
         if (phone) {
-            // General condition as colored tiles; technician text stays folded below them
+            // General condition as unified Warung Hangat tiles; technician text stays folded below them
             leftCol.removeView(telemetryText)
             leftCol.removeView(previewContainer)
             leftCol.background = null
             leftCol.setPadding(0, 0, 0, 0)
-            telTitle.setTextColor(TvColors.TEXT_PRIMARY)
-            telTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            telTitle.typeface = Brand.display
+            telTitle.letterSpacing = -0.02f
             var tileRow: LinearLayout? = null
-            fun tile(icon: Int, label: String, fill: Int) {
+            fun tile(icon: Int, label: String) {
                 val current = tileRow?.takeIf { it.childCount < 2 } ?: LinearLayout(context).also {
                     tileRow = it
                     leftCol.addView(it, tvRowParams(dp(10)))
                 }
                 val card = LinearLayout(context).apply {
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    background = root.rounded(fill, 20)
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = createPanelBg(
+                        fillColor = TvColors.BG_SURFACE,
+                        strokeColor = TvColors.BORDER,
+                        radiusDp = 12,
+                        strokeDp = 1f,
+                        context = context,
+                    )
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                 }
-                card.addView(context.iconTile(icon, TvColors.BG_SURFACE, TvColors.TEXT_PRIMARY, 40))
+                card.addView(context.iconTile(icon, TvColors.BG_ELEVATED, TvColors.ACCENT, 38, 10))
                 val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                val value = context.text("-", 14f, font = Brand.bold)
+                val value = context.text("-", 14f, TvColors.TEXT_PRIMARY, Brand.bold)
                 col.addView(value)
-                col.addView(context.text(label, 11.5f, TvColors.TEXT_SECONDARY))
+                col.addView(context.text(label, 11.5f, TvColors.TEXT_SECONDARY, Brand.body))
                 card.addView(
                     col,
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) },
@@ -219,12 +267,12 @@ class DiagnosticsDialog(
                 )
             }
             // order must match renderTelemetry()
-            tile(R.drawable.ic_check, "Pendaftaran", Brand.SOFT_ACCENT)
-            tile(R.drawable.ic_wifi, "Internet", Brand.SOFT_OK)
-            tile(R.drawable.ic_hdmi, "Kabel HDMI", Brand.SOFT_YELLOW)
-            tile(R.drawable.ic_clock, "Jam buka", Brand.SOFT_SAND)
-            tile(R.drawable.ic_send, "Antre kirim", Brand.SOFT_SAND)
-            tile(R.drawable.ic_storage, "Iklan tersimpan", Brand.SOFT_YELLOW)
+            tile(R.drawable.ic_check, "Pendaftaran")
+            tile(R.drawable.ic_wifi, "Internet")
+            tile(R.drawable.ic_hdmi, "Kabel HDMI")
+            tile(R.drawable.ic_clock, "Jam buka")
+            tile(R.drawable.ic_send, "Antre kirim")
+            tile(R.drawable.ic_storage, "Iklan tersimpan")
 
             val techToggle = context.text("Lihat info teknis \u25BE", 14f, TvColors.ACCENT, Brand.bold).apply {
                 setPadding(0, dp(14), 0, dp(6))
@@ -254,12 +302,12 @@ class DiagnosticsDialog(
             row = null
             controls.addView(
                 TextView(context).apply {
-                    text = title
-                    setTextColor(TvColors.TEXT_SECONDARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 20f else 14f)
-                    if (phone) setTextColor(TvColors.TEXT_PRIMARY)
-                    typeface = if (phone) Brand.display else Typeface.DEFAULT_BOLD
-                    setPadding(0, dp(16), 0, 0)
+                    text = if (phone) title else title.uppercase()
+                    setTextColor(if (phone) TvColors.TEXT_PRIMARY else TvColors.ACCENT)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 18f else 13f)
+                    typeface = if (phone) Brand.display else Brand.bold
+                    if (!phone) letterSpacing = 0.06f else letterSpacing = -0.02f
+                    setPadding(0, dp(14), 0, dp(2))
                 },
             )
         }
@@ -268,47 +316,47 @@ class DiagnosticsDialog(
             icon: Int,
             label: String,
             description: String,
-            tint: Int = Brand.SOFT_SAND,
+            tint: Int = TvColors.BG_ELEVATED,
             primary: Boolean = false,
             danger: Boolean = false,
             toggle: Boolean = false,
             onClick: () -> Unit,
         ): View {
             if (!phone) {
-                val button = createTvButton(context, label, primary, danger, onClick)
-                controls.addView(button, tvRowParams(dp(10)))
+                val button = createTvButton(context, label, primary, danger, onClick = onClick)
+                controls.addView(button, tvRowParams(dp(8)))
                 return button
             }
             val card = HelpCard(context, icon, label, description, tint, danger, toggle, onClick)
             val current = row?.takeIf { it.childCount < 2 } ?: LinearLayout(context).also {
                 it.weightSum = 2f // a lone card stays half width
                 row = it
-                controls.addView(it, tvRowParams(dp(12)))
+                controls.addView(it, tvRowParams(dp(10)))
             }
             current.addView(
                 card,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    if (current.childCount == 0) marginEnd = dp(6) else marginStart = dp(6)
+                    if (current.childCount == 0) marginEnd = dp(5) else marginStart = dp(5)
                 },
             )
             return card
         }
 
         section("Pengaturan")
-        btnDemo = action(R.drawable.ic_nav_demo, "Mode demo", "Iklan tampil lebih sering", Brand.SOFT_ACCENT, primary = true, toggle = true) {
+        btnDemo = action(R.drawable.ic_nav_demo, "Mode demo", "Iklan tampil lebih sering", primary = true, toggle = true) {
             prefs.demoMode = !prefs.demoMode
             updateToggleLabels()
             setFeedback("Mode demo ${if (prefs.demoMode) "dinyalakan" else "dimatikan"}.")
         }
 
-        btnBypassHdmi = action(R.drawable.ic_hdmi, "Abaikan cek HDMI", "Untuk coba di HP", Brand.SOFT_YELLOW, toggle = true) {
+        btnBypassHdmi = action(R.drawable.ic_hdmi, "Abaikan cek HDMI", "Untuk coba di HP", toggle = true) {
             prefs.bypassHdmiCheck = !prefs.bypassHdmiCheck
             updateToggleLabels()
             onModeChanged()
             setFeedback(if (prefs.bypassHdmiCheck) "Cek HDMI diabaikan." else "Cek HDMI aktif lagi.")
         }
 
-        btnOpMode = action(R.drawable.ic_layers, "Iklan di atas app lain", "Muncul saat buka YouTube dll", Brand.SOFT_SAND, toggle = true) {
+        btnOpMode = action(R.drawable.ic_layers, "Iklan di atas app lain", "Muncul saat buka YouTube dll", toggle = true) {
             prefs.operationMode = if (prefs.operationMode == AppPrefs.MODE_DEDICATED) {
                 AppPrefs.MODE_OVERLAY
             } else {
@@ -326,7 +374,7 @@ class DiagnosticsDialog(
         }
         section("Cek dan coba")
 
-        action(R.drawable.ic_refresh, "Ambil iklan terbaru", "Perbarui daftar iklan", Brand.SOFT_ACCENT) {
+        action(R.drawable.ic_refresh, "Ambil iklan terbaru", "Perbarui daftar iklan") {
             setFeedback("Mengambil iklan...")
             scope.launch {
                 val res = withContext(Dispatchers.IO) { adScheduler.syncPlaylist(deviceAddress) }
@@ -335,7 +383,7 @@ class DiagnosticsDialog(
             }
         }
 
-        action(R.drawable.ic_wifi, "Cek koneksi ke server", "Pastikan box tersambung", Brand.SOFT_OK) {
+        action(R.drawable.ic_wifi, "Cek koneksi ke server", "Pastikan box tersambung") {
             setFeedback("Menghubungi server...")
             scope.launch {
                 val res = withContext(Dispatchers.IO) { heartbeatManager.forceHeartbeat() }
@@ -347,7 +395,7 @@ class DiagnosticsDialog(
             }
         }
 
-        action(R.drawable.ic_lbar, "Contoh iklan di pinggir layar", "Tampil 10 detik", Brand.SOFT_YELLOW) {
+        action(R.drawable.ic_lbar, "Contoh iklan di pinggir layar", "Tampil 10 detik") {
             AdOverlayService.showAdOverlay(
                 context = context,
                 format = AdOverlayService.FORMAT_LBAR,
@@ -358,7 +406,7 @@ class DiagnosticsDialog(
             setFeedback("Menampilkan contoh iklan (10 detik)...")
         }
 
-        action(R.drawable.ic_fullscreen, "Contoh iklan layar penuh", "Tampil 10 detik", Brand.SOFT_YELLOW) {
+        action(R.drawable.ic_fullscreen, "Contoh iklan layar penuh", "Tampil 10 detik") {
             AdOverlayService.showAdOverlay(
                 context = context,
                 format = AdOverlayService.FORMAT_FULLSCREEN,
@@ -369,20 +417,20 @@ class DiagnosticsDialog(
             setFeedback("Menampilkan contoh iklan (10 detik)...")
         }
 
-        action(R.drawable.ic_camera, "Ambil foto layar (bukti tayang)", "Cek hasil tangkapan layar", Brand.SOFT_SAND) {
+        action(R.drawable.ic_camera, "Ambil foto layar (bukti tayang)", "Cek hasil tangkapan layar") {
             runPixelCopyTest()
         }
 
-        action(R.drawable.ic_moon, "Tes iklan jam 3 pagi (harus ditolak)", "Uji aturan jam buka", Brand.SOFT_SAND) {
+        action(R.drawable.ic_moon, "Tes iklan jam 3 pagi (harus ditolak)", "Uji aturan jam buka") {
             runSimulate0300Log()
         }
 
         section("Lanjutan")
-        action(R.drawable.ic_link, "Ubah alamat server", "Khusus teknisi", Brand.SOFT_SAND) {
+        action(R.drawable.ic_link, "Ubah alamat server", "Khusus teknisi") {
             showEditBackendUrlDialog()
         }
 
-        action(R.drawable.ic_gear, "Pengaturan Android", "WiFi, jam, dan lainnya", Brand.SOFT_SAND) {
+        action(R.drawable.ic_gear, "Pengaturan Android", "WiFi, jam, dan lainnya") {
             try {
                 context.startActivity(Intent(Settings.ACTION_SETTINGS))
             } catch (e: Exception) {
@@ -390,7 +438,7 @@ class DiagnosticsDialog(
             }
         }
 
-        action(R.drawable.ic_trash, "Hapus pendaftaran box", "Daftar ulang dari awal", Brand.SOFT_SAND, danger = true) {
+        action(R.drawable.ic_trash, "Hapus pendaftaran box", "Daftar ulang dari awal", danger = true) {
             showResetPairingStep1()
         }
 
@@ -404,15 +452,14 @@ class DiagnosticsDialog(
             controls.animateIn()
             body.addView(scroll, tvRowParams())
         } else {
-            controls.addView(createTvButton(context, "Tutup") { dismiss() }, tvRowParams(dp(14)))
             body.addView(
                 leftCol,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.48f).apply {
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.46f).apply {
                     marginEnd = dp(20)
                 },
             )
             scroll.addView(controls)
-            body.addView(scroll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.52f))
+            body.addView(scroll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.54f))
         }
 
         root.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))

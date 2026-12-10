@@ -37,6 +37,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.depinads.stb.R
+import com.depinads.stb.ui.Brand
+import com.depinads.stb.ui.TvColors
 import java.io.File
 
 class AdOverlayService : Service() {
@@ -53,6 +56,7 @@ class AdOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Brand.loadIfNeeded(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         ensureNotificationChannel()
@@ -149,25 +153,33 @@ class AdOverlayService : Service() {
         val rightStripWidth = (dm.widthPixels * 0.18f).toInt().coerceAtLeast(dp(180))
         val bottomStripHeight = (dm.heightPixels * 0.13f).toInt().coerceAtLeast(dp(76))
 
+        val rightShell = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#F217191D"))
+        }
+        rightShell.addView(
+            View(this).apply { setBackgroundColor(TvColors.ACCENT_BRIGHT) },
+            LinearLayout.LayoutParams(dp(2), LinearLayout.LayoutParams.MATCH_PARENT),
+        )
+
         val rightPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F217191D"))
             setPadding(dp(16), dp(20), dp(16), dp(16))
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
         val badge = TextView(this).apply {
             text = "Iklan sponsor"
-            setTextColor(Color.parseColor("#A9B0BC"))
+            setTextColor(TvColors.TV_TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Brand.semibold
         }
         rightPanel.addView(badge)
 
         val mediaFile = mediaPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         val imgView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(Color.parseColor("#0C0D0F"))
+            setBackgroundColor(TvColors.TV_BG)
         }
         val imgParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -186,12 +198,16 @@ class AdOverlayService : Service() {
 
         val titleView = TextView(this).apply {
             text = title
-            setTextColor(Color.parseColor("#F3F2EE"))
+            setTextColor(TvColors.TV_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Brand.bold
             maxLines = 3
         }
         rightPanel.addView(titleView)
+        rightShell.addView(
+            rightPanel,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
+        )
 
         val rightParams = FrameLayout.LayoutParams(
             rightStripWidth,
@@ -200,34 +216,57 @@ class AdOverlayService : Service() {
         ).apply {
             bottomMargin = bottomStripHeight
         }
-        root.addView(rightPanel, rightParams)
+        root.addView(rightShell, rightParams)
 
-        // Bottom horizontal strip
+        // Bottom horizontal strip with 2dp vermilion top accent (`.tv.lbar`)
+        val bottomShell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#F517191D"))
+        }
+        bottomShell.addView(
+            View(this).apply { setBackgroundColor(TvColors.ACCENT_BRIGHT) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(2)),
+        )
         val bottomPanel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#F517191D"))
-            setPadding(dp(28), dp(12), dp(28), dp(12))
+            setPadding(dp(28), dp(10), dp(28), dp(10))
             gravity = Gravity.CENTER_VERTICAL
         }
 
+        val lbarLogo = ImageView(this).apply {
+            setImageResource(R.drawable.logo_gerobox_gelap)
+            adjustViewBounds = true
+            contentDescription = "Gerobox"
+        }
+        bottomPanel.addView(
+            lbarLogo,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26)).apply {
+                marginEnd = dp(12)
+            },
+        )
+
         val bottomTitle = TextView(this).apply {
-            text = "$title  |  Gerobox"
-            setTextColor(Color.parseColor("#F3F2EE"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.DEFAULT_BOLD
+            text = title
+            setTextColor(TvColors.TV_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Brand.semibold
         }
         bottomPanel.addView(
             bottomTitle,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         bottomPanel.addView(countdownPill)
+        bottomShell.addView(
+            bottomPanel,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
 
         val bottomParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             bottomStripHeight,
             Gravity.BOTTOM,
         )
-        root.addView(bottomPanel, bottomParams)
+        root.addView(bottomShell, bottomParams)
 
         return root
     }
@@ -287,17 +326,50 @@ class AdOverlayService : Service() {
                     gravity = Gravity.CENTER_VERTICAL or Gravity.START
                     setPadding(dp(64), dp(48), dp(64), dp(48))
                 }
+                val pinsRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                repeat(3) { i ->
+                    val pin = View(this).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(TvColors.HIGHLIGHT)
+                        }
+                    }
+                    pinsRow.addView(
+                        pin,
+                        LinearLayout.LayoutParams(dp(10), dp(10)).apply {
+                            if (i > 0) marginStart = dp(8)
+                        },
+                    )
+                }
+                fallbackBox.addView(pinsRow)
+                val fallbackLogo = ImageView(this).apply {
+                    setImageResource(R.drawable.logo_gerobox_gelap)
+                    adjustViewBounds = true
+                    contentDescription = "Gerobox"
+                }
+                fallbackBox.addView(
+                    fallbackLogo,
+                    LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(20)
+                        bottomMargin = dp(18)
+                    },
+                )
                 val label = TextView(this).apply {
-                    text = "Slot iklan Gerobox"
-                    setTextColor(Color.parseColor("#A9B0BC"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    text = "Slot iklan terverifikasi"
+                    setTextColor(TvColors.TV_TEXT_MUTED)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = Brand.semibold
                 }
                 val headline = TextView(this).apply {
                     text = title
-                    setTextColor(Color.parseColor("#F3F2EE"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setPadding(0, dp(10), 0, 0)
+                    setTextColor(TvColors.TV_TEXT)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f)
+                    typeface = Brand.display
+                    letterSpacing = -0.02f
+                    setPadding(0, dp(8), 0, 0)
                 }
                 fallbackBox.addView(label)
                 fallbackBox.addView(headline)
@@ -326,14 +398,14 @@ class AdOverlayService : Service() {
 
     private fun createCountdownPill(durationSec: Int): TextView {
         val bg = GradientDrawable().apply {
-            setColor(Color.parseColor("#E05A2B"))
-            cornerRadius = dp(4).toFloat()
+            setColor(TvColors.ACCENT_BRIGHT)
+            cornerRadius = dp(20).toFloat()
         }
         return TextView(this).apply {
             text = "Iklan 0:%02d".format(durationSec.coerceAtLeast(0))
-            setTextColor(Color.parseColor("#0C0D0F"))
+            setTextColor(TvColors.ON_ACCENT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Brand.bold
             background = bg
             setPadding(dp(14), dp(6), dp(14), dp(6))
         }

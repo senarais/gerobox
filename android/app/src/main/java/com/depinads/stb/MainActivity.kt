@@ -12,7 +12,6 @@ import android.view.WindowManager
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
@@ -42,6 +41,7 @@ import com.depinads.stb.ui.ScreenTitle
 import com.depinads.stb.ui.applyBrandFonts
 import com.depinads.stb.ui.SplashView
 import com.depinads.stb.ui.TvColors
+import com.depinads.stb.ui.createFloatingTopBar
 import com.depinads.stb.ui.hasTouchscreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -324,21 +324,13 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(TvColors.BG_CANVAS)
         }
-        val logo = ImageView(this).apply {
-            setImageResource(R.drawable.logo_gerobox)
-            adjustViewBounds = true
-            contentDescription = "Gerobox"
-        }
-        // Logo on the left, screen name on the right
+        // Floating dark pill top bar (`.top` style): dark-mode logo left, screen chip right
         val title = ScreenTitle(this)
         screenTitle = title
-        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(logo, LinearLayout.LayoutParams(WRAP_CONTENT, px(40)))
-        header.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
-        header.addView(title)
+        val header = createFloatingTopBar(this, title)
         column.addView(
             header,
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(px(20), px(16), px(20), px(12)) },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(px(16), px(12), px(16), px(12)) },
         )
         val body = if (scrollable) {
             ScrollView(this).apply {
@@ -358,7 +350,7 @@ class MainActivity : AppCompatActivity() {
         (nav.parent as? ViewGroup)?.removeView(nav)
         column.addView(
             nav,
-            LinearLayout.LayoutParams(MATCH_PARENT, px(108)).apply { setMargins(px(12), 0, px(12), px(12)) },
+            LinearLayout.LayoutParams(MATCH_PARENT, px(64)).apply { setMargins(px(16), px(8), px(16), px(12)) },
         )
         column.applyBrandFonts()
         rootContainer.addView(column)

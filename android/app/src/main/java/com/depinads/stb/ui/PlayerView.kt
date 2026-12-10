@@ -5,7 +5,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.util.Log
 import android.util.TypedValue
@@ -54,12 +54,12 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Page 4: Main Player Screen (Broadcast Signage / Matte Industrial Hardware).
+ * Page 4: Main Player Screen (Warung Hangat + Dark TV Hardware Chassis).
  * Supports 4 automatic states:
- *   4A: Entertainment / Ambient mode (asymmetric broadcast clock + venue)
+ *   4A: Entertainment / Ambient mode (floating top bar + clock/venue + dark STB status card)
  *   4B: Paid Ad Injection 15s (Fullscreen or 16:9 Squeeze-Back L-Bar in Dedicated Mode;
  *       HDMI check at 0/7/15s, PixelCopy at sec 5, EIP-712 PlayLog signing on 100% completion)
- *   4C: Outside Operating Hours (low-glare standby clock, ads paused)
+ *   4C: Outside Operating Hours (dark Mode TV standby clock, ads paused)
  *   4D: HDMI Disconnected Guard (immediate ad abort + emergency heartbeat alert)
  * Plus top-right "Offline (mode cache)" tag shown ONLY when !hwState.isOnline.
  */
@@ -99,11 +99,19 @@ class PlayerView(
     private val closedReasonText: TextView
     private val hdmiGuardOverlay: LinearLayout
     private val hdmiGuardDetail: TextView
+    private val offlineBadge: TextView
+
+    private var tvLiveBadge: StatusBadge? = null
+    private var tvStatusBar: StbLedBar? = null
+    private var tvHoursValue: TextView? = null
+    private var tvNetValue: TextView? = null
+    private var tvModeValue: TextView? = null
+
+    private var phoneLedBar: StbLedBar? = null
     private var idleGreeting: TextView? = null
     private var idleNet: TextView? = null
     private var idleHours: TextView? = null
     private var idleReports: TextView? = null
-    private val offlineBadge: TextView
 
     private val lbarRightWidthPx: Int
     private val lbarBottomHeightPx: Int
@@ -132,6 +140,7 @@ class PlayerView(
         val dm = resources.displayMetrics
         val safeH = (dm.widthPixels * 0.05f).toInt().coerceAtLeast(dp(36))
         val safeV = (dm.heightPixels * 0.05f).toInt().coerceAtLeast(dp(24))
+        val phone = context.hasTouchscreen()
 
         // Exact 18% squeeze-back proportions preserve 16:9 aspect ratio inside contentStage
         lbarRightWidthPx = (dm.widthPixels * 0.18f).toInt().coerceAtLeast(dp(180))
@@ -151,77 +160,81 @@ class PlayerView(
         // 2. ImageView for static image ads
         imageView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(TvColors.BG_CANVAS)
+            setBackgroundColor(TvColors.TV_BG)
             visibility = View.GONE
         }
         contentStage.addView(imageView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // 3. State 4A: Asymmetric Broadcast Ambient / Entertainment fallback view
+        // 3. State 4A: Ambient / Entertainment fallback view
         ambientView = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.BOTTOM or Gravity.START
             setBackgroundColor(TvColors.BG_CANVAS)
-            setPadding(safeH, safeV, safeH, safeV)
         }
-        if (!context.hasTouchscreen()) ambientView.addView(createSignalRule(context, widthDp = 56))
         ambientClockText = TextView(context).apply {
             text = "--:--"
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 84f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(10), 0, dp(2))
+            typeface = Brand.display
+            letterSpacing = -0.03f
         }
         ambientVenueText = TextView(context).apply {
             text = prefs.venueName
             setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            typeface = Brand.bold
         }
-        val ambientHint = TextView(context).apply {
-            text = if (context.hasTouchscreen()) {
-                "Menunggu iklan berikutnya."
-            } else {
-                "Menunggu iklan berikutnya. Tekan OK 5x cepat pada remote untuk Menu Bantuan."
-            }
-            setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, dp(14), 0, 0)
-        }
-        if (context.hasTouchscreen()) {
+        if (phone) {
             buildPhoneIdle()
         } else {
-            ambientView.addView(ambientClockText)
-            ambientView.addView(ambientVenueText)
-            ambientView.addView(ambientHint)
+            buildTvAmbient(safeH, safeV)
         }
         contentStage.addView(ambientView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // 4. Matte Demo Ad Card (when cached file unavailable in offline/demo fallback)
+        // 4. Dark Mode TV Demo Ad Card (when cached file unavailable in offline/demo fallback)
         demoAdCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setBackgroundColor(TvColors.BG_SURFACE)
+            setBackgroundColor(TvColors.TV_BG)
             setPadding(safeH, safeV, safeH, safeV)
             visibility = View.GONE
         }
-        demoAdCard.addView(createSignalRule(context, widthDp = 72))
+        demoAdCard.addView(
+            createStbHardwareBar(context, "DEMO AD", TvColors.ACCENT_BRIGHT),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(24)
+            },
+        )
+        val demoLogo = ImageView(context).apply {
+            setImageResource(R.drawable.logo_gerobox_gelap)
+            adjustViewBounds = true
+            contentDescription = "Gerobox"
+        }
+        demoAdCard.addView(
+            demoLogo,
+            LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(18)
+            },
+        )
         val adSponsorLabel = TextView(context).apply {
             text = "Slot iklan terverifikasi (Mode Demo)"
-            setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setPadding(0, dp(18), 0, dp(8))
+            setTextColor(TvColors.TV_TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Brand.semibold
+            setPadding(0, 0, 0, dp(8))
         }
         demoAdTitle = TextView(context).apply {
             text = "Gerobox"
-            setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 48f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(TvColors.TV_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
+            typeface = Brand.display
+            letterSpacing = -0.02f
             setPadding(0, 0, 0, dp(10))
         }
         demoAdSub = TextView(context).apply {
             text = "Slot Iklan Aktif"
-            setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextColor(TvColors.TV_TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Brand.body
         }
         demoAdCard.addView(adSponsorLabel)
         demoAdCard.addView(demoAdTitle)
@@ -230,80 +243,108 @@ class PlayerView(
 
         addView(contentStage, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // 5. Dedicated Mode 16:9 Squeeze-Back L-Bar Frame
+        // 5. Dedicated Mode 16:9 Squeeze-Back L-Bar Frame (matches `.tv.lbar`)
         lbarContainer = FrameLayout(context).apply {
             setBackgroundColor(Color.TRANSPARENT)
             visibility = View.GONE
         }
+        val lbarRightShell = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(TvColors.TV_SURFACE)
+        }
+        lbarRightShell.addView(
+            View(context).apply { setBackgroundColor(TvColors.ACCENT_BRIGHT) },
+            LinearLayout.LayoutParams(dp(2), LinearLayout.LayoutParams.MATCH_PARENT),
+        )
         val lbarRight = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setBackgroundColor(TvColors.BG_SURFACE)
-            setPadding(dp(20), dp(24), dp(20), dp(24))
+            setPadding(dp(18), dp(24), dp(18), dp(24))
         }
         lbarRight.addView(createSignalRule(context, widthDp = 36))
         val lbarBadge = TextView(context).apply {
             text = "Iklan sponsor"
-            setTextColor(TvColors.TEXT_SECONDARY)
+            setTextColor(TvColors.TV_TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Brand.semibold
             setPadding(0, dp(12), 0, dp(4))
         }
         lbarTitle = TextView(context).apply {
             text = "Campaign"
-            setTextColor(TvColors.TEXT_PRIMARY)
+            setTextColor(TvColors.TV_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Brand.display
         }
         lbarRight.addView(lbarBadge)
         lbarRight.addView(lbarTitle)
+        lbarRightShell.addView(lbarRight, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         lbarContainer.addView(
-            lbarRight,
+            lbarRightShell,
             LayoutParams(lbarRightWidthPx, LayoutParams.MATCH_PARENT, Gravity.END or Gravity.TOP).apply {
                 bottomMargin = lbarBottomHeightPx
             },
         )
 
+        val lbarBottomShell = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(TvColors.TV_SURFACE)
+        }
+        lbarBottomShell.addView(
+            View(context).apply { setBackgroundColor(TvColors.ACCENT_BRIGHT) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(2)),
+        )
         val lbarBottom = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(TvColors.BG_SURFACE)
-            setPadding(safeH, dp(12), safeH, dp(12))
+            setPadding(safeH, dp(10), safeH, dp(10))
+        }
+        val lbarLogo = ImageView(context).apply {
+            setImageResource(R.drawable.logo_gerobox_gelap)
+            adjustViewBounds = true
+            contentDescription = "Gerobox"
         }
         val lbarFooter = TextView(context).apply {
-            text = "Gerobox | Layar iklan terverifikasi"
-            setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.DEFAULT_BOLD
+            text = "Layar iklan terverifikasi"
+            setTextColor(TvColors.TV_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Brand.semibold
         }
         lbarCountdown = TextView(context).apply {
             text = "Iklan 0:15"
-            setTextColor(TvColors.BG_CANVAS)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(TvColors.ON_ACCENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Brand.bold
             background = createPanelBg(
-                fillColor = TvColors.ACCENT,
-                strokeColor = TvColors.ACCENT,
-                radiusDp = 4,
+                fillColor = TvColors.ACCENT_BRIGHT,
+                strokeColor = TvColors.ACCENT_BRIGHT,
+                radiusDp = 20,
                 strokeDp = 0f,
                 context = context,
             )
             setPadding(dp(14), dp(6), dp(14), dp(6))
         }
+        lbarBottom.addView(
+            lbarLogo,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply {
+                marginEnd = dp(14)
+            },
+        )
         lbarBottom.addView(lbarFooter, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         lbarBottom.addView(lbarCountdown)
-        lbarContainer.addView(lbarBottom, LayoutParams(LayoutParams.MATCH_PARENT, lbarBottomHeightPx, Gravity.BOTTOM))
+        lbarBottomShell.addView(lbarBottom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        lbarContainer.addView(lbarBottomShell, LayoutParams(LayoutParams.MATCH_PARENT, lbarBottomHeightPx, Gravity.BOTTOM))
         addView(lbarContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // 6. Bottom-left Ad Countdown Tag (sharp 4dp hardware corner, high contrast)
+        // 6. Bottom-left Ad Countdown Tag (dark Mode TV pill with vermilion border)
         adBadge = TextView(context).apply {
             text = "Iklan 0:15"
-            setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(TvColors.TV_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Brand.bold
             background = createPanelBg(
-                fillColor = TvColors.BG_SURFACE,
-                strokeColor = TvColors.ACCENT,
-                radiusDp = 4,
+                fillColor = TvColors.TV_SURFACE,
+                strokeColor = TvColors.ACCENT_BRIGHT,
+                radiusDp = 20,
                 strokeDp = 1.5f,
                 context = context,
             )
@@ -318,34 +359,35 @@ class PlayerView(
             },
         )
 
-        // 7. Bottom-right entertainment HUD (readable contrast on solid dark scrim)
+        // 7. Sleek dark HUD pill (kept hidden while ambientView displays the full TV idle layout)
         entertainmentHud = TextView(context).apply {
             text = "--:-- | ${prefs.venueName}"
-            setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(TvColors.TV_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Brand.semibold
             background = createPanelBg(
-                fillColor = TvColors.BG_SURFACE,
-                strokeColor = TvColors.BORDER,
-                radiusDp = 4,
+                fillColor = TvColors.TV_SURFACE,
+                strokeColor = TvColors.TV_BORDER,
+                radiusDp = 20,
                 strokeDp = 1f,
                 context = context,
             )
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            visibility = View.GONE
         }
-        // The phone idle screen already shows clock and venue
-        if (!context.hasTouchscreen()) addView(
-            entertainmentHud,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-                marginEnd = safeH
-                bottomMargin = safeV
-            },
-        )
+        if (!phone) {
+            addView(
+                entertainmentHud,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                    marginEnd = safeH
+                    bottomMargin = safeV
+                },
+            )
+        }
 
         // 8. State 4C: Outside Operating Hours low-glare standby clock
         closedOverlay = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.BOTTOM or Gravity.START
             setBackgroundColor(TvColors.TV_BG)
             setPadding(safeH, safeV, safeH, safeV)
             visibility = View.GONE
@@ -354,55 +396,96 @@ class PlayerView(
             text = "--:--"
             setTextColor(TvColors.TV_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 76f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Brand.display
+            letterSpacing = -0.03f
         }
         closedReasonText = TextView(context).apply {
             text = "Di luar jam operasional (09:00-22:00). Iklan berbayar dijeda."
-            setTextColor(TvColors.TV_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextColor(TvColors.TV_TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Brand.body
             setPadding(0, dp(8), 0, 0)
         }
-        closedOverlay.addView(closedClockText)
-        closedOverlay.addView(closedReasonText)
-        if (context.hasTouchscreen()) styleClosedForPhone()
+        if (phone) {
+            styleClosedForPhone()
+        } else {
+            closedOverlay.addView(
+                createStbHardwareBar(context, "STANDBY", TvColors.HIGHLIGHT),
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+            )
+            val closedLogo = ImageView(context).apply {
+                setImageResource(R.drawable.logo_gerobox_gelap)
+                adjustViewBounds = true
+                contentDescription = "Gerobox"
+            }
+            closedOverlay.addView(
+                closedLogo,
+                LinearLayout.LayoutParams(dp(140), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(18)
+                },
+            )
+            closedOverlay.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+            closedOverlay.addView(closedClockText)
+            closedOverlay.addView(closedReasonText)
+        }
         addView(closedOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // 9. State 4D: HDMI Disconnected Guard Banner
+        // 9. State 4D: HDMI Disconnected Guard Banner (Warung Hangat cream canvas + centered alert card)
         hdmiGuardOverlay = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setBackgroundColor(TvColors.ERR_BG)
-            setPadding(safeH, safeV, safeH, safeV)
+            gravity = Gravity.CENTER
+            setBackgroundColor(TvColors.BG_CANVAS)
+            if (phone) setPadding(dp(20), dp(12), dp(20), dp(12)) else setPadding(safeH, safeV, safeH, safeV)
             visibility = View.GONE
         }
-        val hdmiTag = TextView(context).apply {
-            text = "TV tidak terdeteksi"
-            setTextColor(TvColors.STATUS_ERR)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(10))
+        val hdmiCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = createPanelBg(
+                fillColor = TvColors.ERR_BG,
+                strokeColor = TvColors.STATUS_ERR,
+                radiusDp = 16,
+                strokeDp = 1.5f,
+                context = context,
+            )
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         }
+        val hdmiBadge = StatusBadge(context).apply {
+            setBadge(
+                text = "TV tidak terdeteksi",
+                dotColor = TvColors.STATUS_ERR,
+                fillColor = TvColors.BG_SURFACE,
+                textColor = TvColors.STATUS_ERR,
+                strokeColor = TvColors.STATUS_ERR,
+                radiusDp = 20,
+            )
+        }
+        hdmiCard.addView(hdmiBadge, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         val hdmiHeading = TextView(context).apply {
             text = "Iklan dijeda dulu"
             setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(12))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 24f else 30f)
+            typeface = Brand.display
+            letterSpacing = -0.02f
+            setPadding(0, dp(16), 0, dp(10))
         }
         hdmiGuardDetail = TextView(context).apply {
             text = "Sambungkan kabel HDMI dari box ke TV. Iklan akan lanjut otomatis."
             setTextColor(TvColors.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Brand.body
         }
-        hdmiGuardOverlay.addView(hdmiTag)
-        hdmiGuardOverlay.addView(hdmiHeading)
-        hdmiGuardOverlay.addView(hdmiGuardDetail)
         // Phones only: a TV box has a real HDMI port to plug back in
-        if (context.hasTouchscreen()) {
+        if (phone) {
             hdmiGuardDetail.append(
                 "\n\nSedang mencoba di HP? HP tidak punya HDMI. Buka Menu Bantuan, lalu nyalakan \"Abaikan cek HDMI\".",
             )
         }
+        hdmiCard.addView(hdmiHeading)
+        hdmiCard.addView(hdmiGuardDetail)
+        hdmiGuardOverlay.addView(
+            hdmiCard,
+            LayoutParams(if (phone) LayoutParams.MATCH_PARENT else dp(720), LayoutParams.WRAP_CONTENT),
+        )
         addView(hdmiGuardOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         // 10. Top-right Offline micro-tag (visible ONLY when !hwState.isOnline)
@@ -410,11 +493,11 @@ class PlayerView(
             text = "Offline (mode cache)"
             setTextColor(TvColors.STATUS_WARN)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Brand.bold
             background = createPanelBg(
-                fillColor = TvColors.BG_SURFACE,
+                fillColor = TvColors.WARN_BG,
                 strokeColor = TvColors.STATUS_WARN,
-                radiusDp = 4,
+                radiusDp = 20,
                 strokeDp = 1f,
                 context = context,
             )
@@ -424,10 +507,120 @@ class PlayerView(
         addView(
             offlineBadge,
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-                marginEnd = safeH
-                topMargin = safeV
+                marginEnd = if (phone) dp(16) else safeH
+                topMargin = if (phone) dp(12) else safeV + dp(62)
             },
         )
+    }
+
+    private fun buildTvAmbient(safeH: Int, safeV: Int) {
+        ambientView.setPadding(safeH, safeV, safeH, safeV)
+
+        val liveBadge = StatusBadge(context).apply {
+            setBadge(
+                text = "LIVE",
+                dotColor = TvColors.STATUS_OK,
+                fillColor = TvColors.TV_BORDER,
+                textColor = TvColors.TV_TEXT,
+                strokeColor = TvColors.TV_BORDER,
+                radiusDp = 20,
+            )
+        }
+        tvLiveBadge = liveBadge
+        ambientView.addView(
+            createFloatingTopBar(context, liveBadge),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+        )
+
+        ambientView.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+
+        val bottomSplit = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+        }
+
+        val leftCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM or Gravity.START
+        }
+        ambientClockText.setPadding(0, 0, 0, dp(2))
+        val ambientHint = TextView(context).apply {
+            text = "Menunggu iklan berikutnya. Tekan OK 5x cepat pada remote untuk Menu Bantuan."
+            setTextColor(TvColors.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Brand.body
+            setPadding(0, dp(12), 0, 0)
+        }
+        leftCol.addView(ambientClockText)
+        leftCol.addView(ambientVenueText)
+        leftCol.addView(ambientHint)
+        bottomSplit.addView(
+            leftCol,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.60f).apply {
+                marginEnd = dp(24)
+            },
+        )
+
+        val statusCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = createPanelBg(
+                fillColor = TvColors.TV_BG,
+                strokeColor = TvColors.TV_BORDER,
+                radiusDp = 20,
+                strokeDp = 2f,
+                context = context,
+            )
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+        val stbBar = createStbHardwareBar(context, "SIAP TAYANG", TvColors.STATUS_OK)
+        tvStatusBar = stbBar
+        statusCard.addView(stbBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        statusCard.addView(
+            View(context).apply { setBackgroundColor(TvColors.TV_BORDER) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(10)
+            },
+        )
+
+        fun statusRow(label: String, topMarginDp: Int = 6): TextView {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val lbl = TextView(context).apply {
+                text = label
+                setTextColor(TvColors.TV_TEXT_MUTED)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Brand.semibold
+            }
+            val valView = TextView(context).apply {
+                text = "-"
+                setTextColor(TvColors.TV_TEXT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Brand.bold
+            }
+            row.addView(lbl, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(valView)
+            statusCard.addView(
+                row,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(topMarginDp)
+                },
+            )
+            return valView
+        }
+
+        tvHoursValue = statusRow("Jam buka", topMarginDp = 0)
+        tvNetValue = statusRow("Internet")
+        tvModeValue = statusRow("Mode")
+
+        bottomSplit.addView(
+            statusCard,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.40f),
+        )
+        ambientView.addView(bottomSplit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
     fun start() {
@@ -557,6 +750,15 @@ class PlayerView(
 
     private fun handleHardwareState(hw: HardwareState) {
         offlineBadge.visibility = if (hw.isOnline) View.GONE else View.VISIBLE
+        tvLiveBadge?.setBadge(
+            text = if (hw.isOnline) "LIVE" else "OFFLINE",
+            dotColor = if (hw.isOnline) TvColors.STATUS_OK else TvColors.HIGHLIGHT,
+            fillColor = TvColors.TV_BORDER,
+            textColor = TvColors.TV_TEXT,
+            strokeColor = TvColors.TV_BORDER,
+            radiusDp = 20,
+        )
+        tvNetValue?.text = if (hw.isOnline) hw.wifiSsid.ifBlank { "Online" } else "Offline"
 
         val effectiveHdmi = hw.hdmiConnected || prefs.bypassHdmiCheck
         if (!effectiveHdmi) {
@@ -593,6 +795,17 @@ class PlayerView(
         ambientVenueText.text = prefs.venueName
         entertainmentHud.text = "$nowStr | ${prefs.venueName}"
         closedClockText.text = nowStr
+        tvHoursValue?.text = "%02d:00-%02d:00".format(prefs.openHour, prefs.closeHour)
+        tvNetValue?.text = if (hardwareMonitor.state.value.isOnline) {
+            hardwareMonitor.state.value.wifiSsid.ifBlank { "Online" }
+        } else {
+            "Offline"
+        }
+        tvModeValue?.text = if (prefs.demoMode) "Demo" else "Live"
+        tvStatusBar?.setLed(
+            text = if (prefs.demoMode) "MODE DEMO" else "SIAP TAYANG",
+            color = if (prefs.demoMode) TvColors.HIGHLIGHT else TvColors.STATUS_OK,
+        )
         updatePhoneIdle()
         closedReasonText.text =
             "Di luar jam operasional (%02d:00-%02d:00). Iklan berbayar dijeda.".format(prefs.openHour, prefs.closeHour)
@@ -600,80 +813,83 @@ class PlayerView(
 
     private fun buildPhoneIdle() {
         ambientView.gravity = Gravity.TOP
-        ambientView.setPadding(dp(20), 0, dp(20), dp(8))
+        ambientView.setPadding(dp(16), 0, dp(16), dp(8))
         fun row(top: Int) = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             .apply { topMargin = dp(top) }
 
-        // Hero card with slowly breathing circles
-        val hero = FrameLayout(context).apply {
-            background = rounded(TvColors.ACCENT, 28)
-            clipToOutline = true
-        }
-        val circles = listOf(
-            Triple(170, Gravity.TOP or Gravity.END, Brand.HIGHLIGHT),
-            Triple(110, Gravity.BOTTOM or Gravity.END, Color.WHITE),
-        )
-        circles.forEachIndexed { i, (size, corner, color) ->
-            val circle = View(context).apply {
-                background = rounded(color, size)
-                alpha = 0.28f
-                translationX = dp(40).toFloat()
-                translationY = dp(if (i == 0) -50 else 40).toFloat()
-            }
-            hero.addView(circle, LayoutParams(dp(size), dp(size), corner))
-            listOf(View.SCALE_X, View.SCALE_Y).forEach { property ->
-                ObjectAnimator.ofFloat(circle, property, 0.85f, 1.15f).apply {
-                    duration = 2_200L + i * 700L
-                    repeatCount = ValueAnimator.INFINITE
-                    repeatMode = ValueAnimator.REVERSE
-                    start()
-                }
-            }
-        }
-        val heroText = LinearLayout(context).apply {
+        // Dark STB Hardware Hero Card (matches `.stb-cta`)
+        val hero = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(20))
+            background = createPanelBg(
+                fillColor = TvColors.TV_BG,
+                strokeColor = TvColors.TV_BORDER,
+                radiusDp = 24,
+                strokeDp = 2f,
+                context = context,
+            )
+            setPadding(dp(20), dp(18), dp(20), dp(20))
         }
-        val greeting = context.text("Halo!", 18f, Color.WHITE, Brand.bold)
+        val bar = createStbHardwareBar(context, "LIVE", TvColors.STATUS_OK)
+        phoneLedBar = bar
+        hero.addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        val greeting = context.text("Halo!", 16f, TvColors.HIGHLIGHT, Brand.bold).apply {
+            setPadding(0, dp(12), 0, dp(2))
+        }
         idleGreeting = greeting
-        ambientClockText.setTextColor(Color.WHITE)
-        ambientClockText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f)
+        ambientClockText.setTextColor(TvColors.TV_TEXT)
+        ambientClockText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64f)
         ambientClockText.typeface = Brand.display
+        ambientClockText.letterSpacing = -0.03f
         ambientClockText.setPadding(0, 0, 0, 0)
-        ambientVenueText.setTextColor(Color.WHITE)
+        ambientVenueText.setTextColor(TvColors.TV_TEXT_MUTED)
         ambientVenueText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        heroText.addView(greeting)
-        heroText.addView(ambientClockText)
-        heroText.addView(ambientVenueText)
-        hero.addView(heroText)
+        ambientVenueText.typeface = Brand.semibold
+        hero.addView(greeting)
+        hero.addView(ambientClockText)
+        hero.addView(ambientVenueText)
         ambientView.addView(hero, row(0))
 
+        // Waiting status card (Warung Hangat surface)
         val waiting = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Brand.SOFT_YELLOW, 22)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = createPanelBg(
+                fillColor = TvColors.BG_SURFACE,
+                strokeColor = TvColors.BORDER,
+                radiusDp = 12,
+                strokeDp = 1f,
+                context = context,
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        waiting.addView(context.iconTile(R.drawable.ic_nav_demo, TvColors.BG_SURFACE, TvColors.ACCENT))
+        waiting.addView(context.iconTile(R.drawable.ic_nav_demo, TvColors.BG_ELEVATED, TvColors.ACCENT, 40, 10))
         val waitingText = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        waitingText.addView(context.text("Menunggu iklan berikutnya", 15f, font = Brand.bold))
-        waitingText.addView(context.text("Biarkan layar menyala, iklan muncul otomatis.", 13f, TvColors.TEXT_SECONDARY))
+        waitingText.addView(context.text("Menunggu iklan berikutnya", 15f, TvColors.TEXT_PRIMARY, Brand.bold))
+        waitingText.addView(context.text("Biarkan layar menyala, iklan muncul otomatis.", 13f, TvColors.TEXT_SECONDARY, Brand.body))
         waiting.addView(
             waitingText,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) },
         )
-        ambientView.addView(waiting, row(14))
+        ambientView.addView(waiting, row(12))
 
+        // Unified `.verify-cards` tiles
         val tiles = LinearLayout(context)
-        fun tile(icon: Int, label: String, fill: Int): TextView {
+        fun tile(icon: Int, label: String): TextView {
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(fill, 22)
+                background = createPanelBg(
+                    fillColor = TvColors.BG_SURFACE,
+                    strokeColor = TvColors.BORDER,
+                    radiusDp = 12,
+                    strokeDp = 1f,
+                    context = context,
+                )
                 setPadding(dp(12), dp(12), dp(12), dp(12))
             }
-            card.addView(context.iconTile(icon, TvColors.BG_SURFACE, TvColors.TEXT_PRIMARY, 40))
-            val value = context.text("-", 20f, font = Brand.display).apply { setPadding(0, dp(10), 0, 0) }
+            card.addView(context.iconTile(icon, TvColors.BG_ELEVATED, TvColors.ACCENT, 36, 10))
+            val value = context.text("-", 18f, TvColors.TEXT_PRIMARY, Brand.bold).apply { setPadding(0, dp(10), 0, 0) }
             card.addView(value)
-            card.addView(context.text(label, 12f, TvColors.TEXT_SECONDARY))
+            card.addView(context.text(label, 12f, TvColors.TEXT_SECONDARY, Brand.body))
             tiles.addView(
                 card,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
@@ -682,40 +898,63 @@ class PlayerView(
             )
             return value
         }
-        idleNet = tile(R.drawable.ic_wifi, "Internet", Brand.SOFT_OK)
-        idleHours = tile(R.drawable.ic_clock, "Jam buka", Brand.SOFT_ACCENT)
-        idleReports = tile(R.drawable.ic_send, "Antre kirim", Brand.SOFT_SAND)
-        ambientView.addView(context.text("Sekilas box", 20f, font = Brand.display), row(18))
+        idleNet = tile(R.drawable.ic_wifi, "Internet")
+        idleHours = tile(R.drawable.ic_clock, "Jam buka")
+        idleReports = tile(R.drawable.ic_send, "Antre kirim")
+        ambientView.addView(
+            context.text("Sekilas box", 18f, TvColors.TEXT_PRIMARY, Brand.display).apply {
+                letterSpacing = -0.02f
+            },
+            row(16),
+        )
         ambientView.addView(tiles, row(8))
         ambientView.animateIn()
     }
 
-    /** Phone: the after-hours message as a night card, in the same card style as the other screens. */
+    /** Phone: the after-hours message as a dark STB Hardware night card + Warung Hangat note card. */
     private fun styleClosedForPhone() {
         closedOverlay.removeAllViews()
         closedOverlay.gravity = Gravity.TOP
         closedOverlay.setBackgroundColor(TvColors.BG_CANVAS)
-        closedOverlay.setPadding(dp(20), 0, dp(20), dp(8))
+        closedOverlay.setPadding(dp(16), 0, dp(16), dp(8))
         val night = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(TvColors.TEXT_PRIMARY, 28)
-            setPadding(dp(22), dp(26), dp(22), dp(24))
+            background = createPanelBg(
+                fillColor = TvColors.TV_BG,
+                strokeColor = TvColors.TV_BORDER,
+                radiusDp = 24,
+                strokeDp = 2f,
+                context = context,
+            )
+            setPadding(dp(20), dp(18), dp(20), dp(24))
         }
-        val moon = context.iconTile(R.drawable.ic_moon, Brand.HIGHLIGHT, TvColors.TEXT_PRIMARY, 72)
-        ObjectAnimator.ofFloat(moon, View.TRANSLATION_Y, 0f, -dp(8).toFloat()).apply {
+        night.addView(
+            createStbHardwareBar(context, "ISTIRAHAT", TvColors.HIGHLIGHT),
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
+        )
+        val moon = context.iconTile(R.drawable.ic_moon, TvColors.TV_SURFACE, TvColors.HIGHLIGHT, 64, 16)
+        ObjectAnimator.ofFloat(moon, View.TRANSLATION_Y, 0f, -dp(6).toFloat()).apply {
             duration = 1_600L
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
             start()
         }
-        night.addView(moon)
+        night.addView(
+            moon,
+            LayoutParams(dp(64), dp(64)).apply {
+                topMargin = dp(18)
+                bottomMargin = dp(10)
+            },
+        )
         closedClockText.typeface = Brand.display
-        closedClockText.setTextColor(TvColors.BG_CANVAS)
-        closedClockText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f)
+        closedClockText.setTextColor(TvColors.TV_TEXT)
+        closedClockText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64f)
+        closedClockText.letterSpacing = -0.03f
         closedClockText.gravity = Gravity.CENTER
-        closedReasonText.setTextColor(TvColors.BG_CANVAS)
-        closedReasonText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        closedReasonText.setTextColor(TvColors.TV_TEXT_MUTED)
+        closedReasonText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        closedReasonText.typeface = Brand.body
         closedReasonText.gravity = Gravity.CENTER
         night.addView(closedClockText)
         night.addView(closedReasonText)
@@ -723,18 +962,24 @@ class PlayerView(
 
         val note = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Brand.SOFT_YELLOW, 22)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = createPanelBg(
+                fillColor = TvColors.BG_SURFACE,
+                strokeColor = TvColors.BORDER,
+                radiusDp = 12,
+                strokeDp = 1f,
+                context = context,
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        note.addView(context.iconTile(R.drawable.ic_check, TvColors.BG_SURFACE, TvColors.STATUS_OK))
+        note.addView(context.iconTile(R.drawable.ic_check, TvColors.BG_ELEVATED, TvColors.STATUS_OK, 40, 10))
         note.addView(
-            context.text("Tenang, box tetap aman. Iklan lanjut sendiri saat jam buka.", 14f, font = Brand.bold),
+            context.text("Tenang, box tetap aman. Iklan lanjut sendiri saat jam buka.", 14f, TvColors.TEXT_PRIMARY, Brand.bold),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) },
         )
         closedOverlay.addView(
             note,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(14) },
+                .apply { topMargin = dp(12) },
         )
     }
 
@@ -746,6 +991,10 @@ class PlayerView(
             in 15..17 -> "Selamat sore!"
             else -> "Selamat malam!"
         }
+        phoneLedBar?.setLed(
+            text = if (prefs.demoMode) "MODE DEMO" else "LIVE",
+            color = if (prefs.demoMode) TvColors.HIGHLIGHT else TvColors.STATUS_OK,
+        )
         idleNet?.text = if (hardwareMonitor.state.value.isOnline) "Aman" else "Putus"
         idleHours?.text = "%02d-%02d".format(prefs.openHour, prefs.closeHour)
         idleReports?.text = logQueue.pendingCount().toString()
@@ -805,7 +1054,7 @@ class PlayerView(
         adBadge.visibility = View.GONE
         closedOverlay.visibility = View.GONE
         ambientView.visibility = View.VISIBLE
-        entertainmentHud.visibility = View.VISIBLE
+        entertainmentHud.visibility = View.GONE
     }
 
     private fun showOutsideOperatingHours() {
