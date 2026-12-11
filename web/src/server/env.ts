@@ -54,6 +54,14 @@ const schema = z.object({
 
   // Google Maps Places API (New), server-only & opsional.
   GOOGLE_MAPS_API_KEY: z.string().min(10).optional(),
+
+  // AI vision Proof-of-Render (Lapis 3). Fitur mati total kecuali VISION_ENABLED=true + key diisi.
+  OPENROUTER_API_KEY: z.string().min(10).optional(),
+  VISION_MODEL: z.string().default('google/gemini-2.5-flash-lite'),
+  VISION_ENABLED: bool.default(false),
+  VISION_MAX_PER_RUN: z.coerce.number().int().positive().default(20),
+  // Dedup: lewati verifikasi bila (campaign, device) sudah dicek dalam N menit terakhir.
+  VISION_DEDUP_MINUTES: z.coerce.number().int().nonnegative().default(60),
 });
 
 function load() {
@@ -75,6 +83,8 @@ function load() {
     AGGREGATOR_PRIVATE_KEY: e.AGGREGATOR_PRIVATE_KEY as Hex,
     MIDTRANS_API: e.MIDTRANS_PRODUCTION ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com',
     MIDTRANS_SNAP: e.MIDTRANS_PRODUCTION ? 'https://app.midtrans.com' : 'https://app.sandbox.midtrans.com',
+    // Vision hanya aktif bila di-toggle DAN key tersedia.
+    VISION_READY: e.VISION_ENABLED && !!e.OPENROUTER_API_KEY,
   };
 }
 
