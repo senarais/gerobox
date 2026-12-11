@@ -127,6 +127,9 @@ type ScreenshotsRow = {
   size_bytes: number;
   storage_key: string;
   url: string;
+  vision_checked_at: string | null;
+  vision_reason: string | null;
+  vision_verdict: 'PASS' | 'FAIL' | 'UNSURE' | 'SKIPPED' | null;
 };
 
 type SettlementsRow = {
