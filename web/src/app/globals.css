@@ -267,10 +267,11 @@ tr.fresh td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
 .tv .sample { position: absolute; top: 8px; left: 8px; z-index: 2; background: var(--tv-1); color: var(--tv-text); font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: var(--radius-badge); }
 
 /* ---- Grafik batang ---- */
-.bars { display: flex; align-items: flex-end; gap: 6px; height: 160px; border-bottom: 1px solid var(--line); padding-top: 22px; }
-.bars div { flex: 1; background: var(--accent-bright); border-radius: 4px 4px 0 0; position: relative; min-width: 20px; }
-.bars div span { position: absolute; top: -20px; left: 0; right: 0; text-align: center; font-size: 12px; font-weight: 600; color: var(--ink); }
-.bar-labels { display: flex; gap: 6px; color: var(--ink-muted); } .bar-labels span { flex: 1; text-align: center; font-size: 12px; min-width: 20px; }
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 160px; border-bottom: 1px solid var(--line); padding-top: 22px; }
+.bars div { flex: 1; min-width: 0; background: var(--accent-bright); border-radius: 3px 3px 0 0; position: relative; }
+.bars div.empty { height: 2px; background: var(--line); border-radius: 0; }
+.bars div span { position: absolute; top: -20px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.bar-labels { display: flex; gap: 4px; margin-top: 6px; color: var(--ink-muted); } .bar-labels span { flex: 1; min-width: 0; text-align: left; font-size: 11px; white-space: nowrap; overflow: visible; }
 
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 .gallery figure { margin: 0; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--bg-card); overflow: hidden; }

@@ -588,7 +588,8 @@ export function AdvertiserDetail({ id }: { id: string }) {
       {(d) => {
         const c = d.campaign;
         const maxBar = Math.max(1, ...d.hourlyPlays.map((h) => h.validPlays));
-        const hours = d.hourlyPlays;
+        const byHour = new Map(d.hourlyPlays.map((h) => [h.hour, h]));
+        const hours = Array.from({ length: 24 }, (_, hour) => byHour.get(hour) ?? { hour, validPlays: 0, rejectedPlays: 0 });
         // Urut terbaru -> terlama; fromEntries menyimpan entri terakhir = screenshot paling awal per box.
         // shortcut: hanya 60 screenshot terbaru dari API; box dengan >60 screenshot bisa salah label.
         const byNewest = [...d.screenshots].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
@@ -619,10 +620,16 @@ export function AdvertiserDetail({ id }: { id: string }) {
 
             <div className="card">
               <h3>Tayang Valid per Jam</h3>
-              {hours.length === 0 ? <div className="state">Belum ada tayangan.</div> : (
+              {d.hourlyPlays.length === 0 ? <div className="state">Belum ada tayangan.</div> : (
                 <>
-                  <div className="bars">{hours.map((h) => <div key={h.hour} style={{ height: `${(h.validPlays / maxBar) * 100}%` }} title={`${hh(h.hour)}: ${h.validPlays} valid, ${h.rejectedPlays} ditolak`}><span>{h.validPlays}</span></div>)}</div>
-                  <div className="bar-labels num">{hours.map((h) => <span key={h.hour}>{hh(h.hour)}</span>)}</div>
+                  <div className="bars" role="img" aria-label="Tayang valid per jam, 00:00 sampai 23:00">
+                    {hours.map((h) => (
+                      <div key={h.hour} className={h.validPlays ? '' : 'empty'} style={{ height: h.validPlays ? `${(h.validPlays / maxBar) * 100}%` : undefined }} title={`${hh(h.hour)}: ${h.validPlays} valid, ${h.rejectedPlays} ditolak`}>
+                        {h.validPlays > 0 && <span>{h.validPlays}</span>}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="bar-labels num">{hours.map((h) => <span key={h.hour}>{h.hour % 3 === 0 ? hh(h.hour) : ''}</span>)}</div>
                 </>
               )}
             </div>
