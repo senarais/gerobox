@@ -1,7 +1,7 @@
 'use client';
 
 import { faCheck, faCopy } from '@fortawesome/free-solid-svg-icons';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { FaIcon } from './FaIcon';
 import { WarungTvScene } from './Illustrations';
 import { signInWithGoogle } from './lib/auth';
@@ -62,7 +62,7 @@ export function Async<T>(p: {
     return (
       <div className="state err" role="alert">
         <p>Gagal memuat data: {errMsg(error)}</p>
-        <button className="btn" onClick={reload}>
+        <button type="button" className="btn" onClick={reload}>
           Coba Lagi
         </button>
       </div>
@@ -107,11 +107,11 @@ export function ActionButton(p: {
   };
   const busy = phase === 'busy';
   return (
-    <span className="stack" style={{ display: 'inline-block' }}>
+    <span className="action-btn">
       <button type="button" className={`btn ${p.className ?? ''}`} disabled={p.disabled || busy} onClick={go}>
         {busy ? 'Memproses...' : p.label}
       </button>
-      {phase === 'err' && <div className="alert">{msg}</div>}
+      {phase === 'err' && <span className="alert" role="alert">{msg}</span>}
     </span>
   );
 }
@@ -148,8 +148,8 @@ export function Tx({ hash }: { hash?: string | null }) {
   );
 }
 
-export function Badge({ kind, children }: { kind: 'ok' | 'warn' | 'err' | 'info' | ''; children: ReactNode }) {
-  return <span className={`badge ${kind}`}>{children}</span>;
+export function Badge({ kind, plain, children }: { kind: 'ok' | 'warn' | 'err' | 'info' | ''; plain?: boolean; children: ReactNode }) {
+  return <span className={`badge ${kind}${plain ? ' plain' : ''}`}>{children}</span>;
 }
 
 export function NeedUser({ children }: { children: (u: User) => ReactNode }) {
@@ -160,12 +160,117 @@ export function NeedUser({ children }: { children: (u: User) => ReactNode }) {
       <div className="state">
         <WarungTvScene />
         <p>Masuk dulu untuk melanjutkan.</p>
-        <button className="btn black" onClick={() => signInWithGoogle()}>
+        <button type="button" className="btn black" onClick={() => signInWithGoogle()}>
           Masuk dengan Google
         </button>
       </div>
     );
   return <>{children(user)}</>;
+}
+
+/** Dialog input pengganti window.prompt() agar validasi rapi dan tombol Batal tidak memunculkan galat. */
+export function PromptDialog(p: {
+  open: boolean;
+  title: string;
+  description?: string;
+  label: string;
+  placeholder?: string;
+  required?: boolean;
+  minLength?: number;
+  confirmLabel?: string;
+  confirmClass?: string;
+  onConfirm: (value: string) => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [val, setVal] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (p.open) {
+      setVal('');
+      setErr('');
+      setBusy(false);
+      if (!el.open) el.showModal();
+    } else if (el.open) {
+      el.close();
+    }
+  }, [p.open]);
+
+  const trimmed = val.trim();
+  const minLen = p.minLength ?? (p.required ? 1 : 0);
+
+  async function submit() {
+    if (minLen > 0 && trimmed.length < minLen) {
+      setErr(`Isi minimal ${minLen} karakter.`);
+      return;
+    }
+    setBusy(true);
+    setErr('');
+    try {
+      await p.onConfirm(trimmed);
+      p.onClose();
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      className="venue-dialog"
+      aria-labelledby="prompt-dialog-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) p.onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current && !busy) p.onClose();
+      }}
+    >
+      {p.open && (
+        <form
+          className="venue-dialog-inner stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <div>
+            <h2 id="prompt-dialog-title" className="modal-title">{p.title}</h2>
+            {p.description && <p className="muted">{p.description}</p>}
+          </div>
+          <div className="field">
+            <label htmlFor="prompt-dialog-input">{p.label}</label>
+            <input
+              id="prompt-dialog-input"
+              value={val}
+              placeholder={p.placeholder}
+              disabled={busy}
+              autoFocus
+              onChange={(e) => {
+                setVal(e.target.value);
+                if (err) setErr('');
+              }}
+            />
+            {minLen > 0 && <span className="help">Wajib diisi (minimal {minLen} karakter).</span>}
+          </div>
+          {err && <div className="alert" role="alert">{err}</div>}
+          <div className="row between">
+            <button type="button" className="btn white" disabled={busy} onClick={p.onClose}>Batal</button>
+            <button type="submit" className={`btn ${p.confirmClass ?? ''}`} disabled={busy}>
+              {busy ? 'Memproses...' : (p.confirmLabel ?? 'Lanjutkan')}
+            </button>
+          </div>
+        </form>
+      )}
+    </dialog>
+  );
 }
 
 /** Track wizard: langkah selesai bercentang, langkah aktif berwarna, sisanya pucat. */

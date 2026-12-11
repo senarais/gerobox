@@ -59,7 +59,7 @@ export function VenuePhotoUploader({
     <div className="field stack">
       <div>
         <label htmlFor={id}>Foto Tempat Usaha (opsional, maks {max} foto)</label>
-        <div className="muted">Format JPG atau PNG (maks {MAX_MB} MB per foto). Foto pertama tampil di daftar katalog pengiklan.</div>
+        <span className="help">Format JPG atau PNG (maks {MAX_MB} MB per foto). Foto pertama tampil di daftar katalog pengiklan.</span>
       </div>
 
       {photos.length > 0 && (
@@ -95,8 +95,8 @@ export function VenuePhotoUploader({
           }}
         />
       )}
-      {busy && <div className="muted">Mengunggah foto tempat...</div>}
-      {err && <div className="alert">{err}</div>}
+      {busy && <span className="help">Mengunggah foto tempat...</span>}
+      {err && <div className="alert" role="alert">{err}</div>}
     </div>
   );
 }

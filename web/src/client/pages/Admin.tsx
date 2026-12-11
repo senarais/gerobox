@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, getAdminKey, setAdminKey } from '../lib/api';
 import { DEMO_MODE } from '../lib/chain';
 import { fmtTime, idr, short } from '../lib/format';
-import { ActionButton, Async, Badge, Hash, Tx, useAsync, useNow, useUser } from '../ui';
+import { ActionButton, Async, Badge, Hash, PromptDialog, Tx, useAsync, useNow, useUser } from '../ui';
 import { PAY_STATUS } from './Advertiser';
 
 const REASONS = ['HDMI_DISCONNECTED', 'OUTSIDE_OPERATING_HOURS', 'OUTSIDE_CAMPAIGN_SLOT', 'INVALID_SIGNATURE', 'DEVICE_INACTIVE', 'MEDIA_HASH_MISMATCH', 'INVALID_SEQ_REPLAY', 'RATE_LIMIT_EXCEEDED', 'ANOMALY_BSSID_EDID'];
@@ -42,17 +42,38 @@ export default function Admin() {
   return (
     <div className="stack">
       <h1>Panel Admin</h1>
-      <div className="card form-row">
+      <form
+        className="card form-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trimmed = key.trim();
+          setKey(trimmed);
+          setAdminKey(trimmed);
+          setHasKey(!!trimmed);
+        }}
+      >
         <div className="field">
           <label htmlFor="k">Admin API Key (opsional)</label>
-          <input id="k" type="password" className="mono" value={key} onChange={(e) => setKey(e.target.value)} />
+          <input id="k" type="password" className="mono" autoComplete="off" placeholder="Masukkan Admin API Key" value={key} onChange={(e) => setKey(e.target.value)} />
         </div>
-        <button type="button" className="btn" onClick={() => {
-          setAdminKey(key);
-          setHasKey(!!key);
-        }}>Simpan Key</button>
-        <Badge kind={allowed ? 'ok' : 'err'}>{user?.isAdmin ? `Admin: ${user.email}` : hasKey ? 'Akses via API key' : 'Bukan admin'}</Badge>
-      </div>
+        <button type="submit" className="btn">Simpan Key</button>
+        {hasKey && (
+          <button
+            type="button"
+            className="btn white"
+            onClick={() => {
+              setKey('');
+              setAdminKey('');
+              setHasKey(false);
+            }}
+          >
+            Hapus Key
+          </button>
+        )}
+        <div className="form-meta">
+          <Badge kind={allowed ? 'ok' : 'err'}>{user?.isAdmin ? `Admin: ${user.email}` : hasKey ? 'Akses via API key' : 'Bukan admin'}</Badge>
+        </div>
+      </form>
       {!allowed && DEMO_MODE && <div className="alert">Tabel log ditolak tampil read-only di mode demo.</div>}
       <div className="tabs" role="tablist" aria-label="Menu Admin">
         {['Log Ditolak', 'Antrean Settle', 'Sengketa', 'Moderasi', 'Penarikan', 'Pembayaran'].map((t, i) => (
@@ -91,10 +112,10 @@ function RejectedLogs() {
   return (
     <div className="card stack">
       <div className="row">
-        <select aria-label="Filter alasan" value={reason} onChange={(e) => setReason(e.target.value)} style={{ maxWidth: 320 }}>
+        <select aria-label="Filter alasan" className="select-filter" value={reason} onChange={(e) => setReason(e.target.value)}>
           <option value="">Semua</option>{REASONS.map((r) => <option key={r}>{r}</option>)}
         </select>
-        <button className={`btn sm ${auto ? 'green' : 'white'}`} onClick={() => setAuto(!auto)}>Auto-Refresh: {auto ? 'Aktif' : 'Jeda'}</button>
+        <button type="button" aria-pressed={auto} className={`btn sm ${auto ? 'green' : 'white'}`} onClick={() => setAuto(!auto)}>Auto-Refresh: {auto ? 'Aktif' : 'Jeda'}</button>
       </div>
       <Async state={s} isEmpty={(d) => d.logs.length === 0} empty={<p>Belum ada log ditolak.</p>}>
         {(d) => (
@@ -134,7 +155,7 @@ function SettleQueue() {
             <tbody>{d.unsettled.map((u) => (
               <tr key={`${u.campaignId}-${u.deviceAddress}`}>
                 <td className="mono">#{u.campaignId}</td><td>{u.venueName}<br /><span className="mono muted">{short(u.deviceAddress)}</span></td>
-                <td className="mono">{u.unsettledPlays}</td><td className="mono">{idr(u.estimatedGrossIdr)}</td>
+                <td className="num">{u.unsettledPlays}</td><td className="num nowrap">{idr(u.estimatedGrossIdr)}</td>
                 <td><ActionButton className="sm" label="Settle Sekarang" run={() => settle({ campaignId: u.campaignId, deviceAddress: u.deviceAddress })} onDone={done} /></td>
               </tr>))}</tbody>
           </table></div>
@@ -143,13 +164,18 @@ function SettleQueue() {
       {result && (
         <div className="card g stack">
           <b>{result.settledCount} batch di-settle</b>
-          {result.settlements.map((x: any) => (
-            <div key={x.payoutIdOnchain} className="mono">
-              payout #{x.payoutIdOnchain} · {x.plays} tayang · host {idr(x.hostAmountIdr)} · fee {idr(x.feeAmountIdr)} · unlock {fmtTime(x.unlockAt)} · root <Hash v={x.proofRoot} /> · <Tx hash={x.txHash} />
-            </div>
-          ))}
+          <div className="kv-list">
+            {result.settlements.map((x: any) => (
+              <div key={x.payoutIdOnchain} className="kv-row">
+                <span>
+                  Payout <span className="mono">#{x.payoutIdOnchain}</span> · <span className="num">{x.plays} tayang</span> · unlock {fmtTime(x.unlockAt)} · root <Hash v={x.proofRoot} /> · <Tx hash={x.txHash} />
+                </span>
+                <strong className="nowrap">Host {idr(x.hostAmountIdr)} (fee {idr(x.feeAmountIdr)})</strong>
+              </div>
+            ))}
+          </div>
           {result.skipped?.map((x: any) => <div key={`${x.campaignId}-${x.deviceAddress}`} className="alert">Dilewati #{x.campaignId} {short(x.deviceAddress)}: {x.reason}</div>)}
-          <a className="btn sm white" href="/host/earnings">Lihat countdown di Penghasilan Host</a>
+          <div><a className="btn sm white" href="/host/earnings">Lihat countdown di Penghasilan Host</a></div>
         </div>
       )}
     </div>
@@ -159,15 +185,11 @@ function SettleQueue() {
 function Disputes() {
   const s = useAsync(() => api<{ pendingPayouts: Payout[] }>('/admin/settlement-queue', { admin: true }), [], 4000);
   const now = useNow(1000);
-  const flag = async (p: Payout) => {
-    const reason = window.prompt('Alasan / URL bukti dispute (hash-nya dicatat on-chain):');
-    if (!reason || reason.trim().length < 3) throw new Error('Dibatalkan.');
-    return api(`/admin/disputes/${p.payoutIdOnchain}/flag`, { admin: true, body: { reason } });
-  };
+  const [flagTarget, setFlagTarget] = useState<Payout | null>(null);
   const resolve = (p: Payout, slash: boolean) => api(`/admin/disputes/${p.payoutIdOnchain}/resolve`, { admin: true, body: { slash } });
   return (
     <div className="card stack">
-      <h3>Payout dalam Masa Verifikasi & Sengketa</h3>
+      <h3>Payout dalam Masa Verifikasi &amp; Sengketa</h3>
       <Async state={s} isEmpty={(d) => d.pendingPayouts.length === 0} empty={<p>Tidak ada payout aktif.</p>}>
         {(d) => (
           <div className="scroll"><table>
@@ -177,11 +199,11 @@ function Disputes() {
               return (
                 <tr key={p.payoutIdOnchain}>
                   <td className="mono">#{p.payoutIdOnchain}</td><td className="mono">#{p.campaignId}</td><td className="mono">{short(p.hostAddress)}</td>
-                  <td className="mono">{idr(p.hostAmountIdr)}</td><td>{fmtTime(p.unlockAt)}</td>
+                  <td className="num nowrap">{idr(p.hostAmountIdr)}</td><td>{fmtTime(p.unlockAt)}</td>
                   <td>{p.disputed ? <Badge kind="err">Sengketa</Badge> : <Badge kind="warn">Verifikasi</Badge>}{p.disputeReason && <div className="muted">{p.disputeReason}</div>}</td>
-                  <td className="stack">
+                  <td><div className="btn-group">
                     {!p.disputed && (
-                      <ActionButton className="sm" label="Tandai Sengketa" disabled={!locked} run={() => flag(p)} onDone={s.reload} />
+                      <button type="button" className="btn sm" disabled={!locked} onClick={() => setFlagTarget(p)}>Tandai Sengketa</button>
                     )}
                     {p.disputed && (
                       <>
@@ -189,13 +211,28 @@ function Disputes() {
                         <ActionButton className="sm green" label="Bebaskan ke Pemilik TV" confirm={`Bebaskan payout #${p.payoutIdOnchain} ke pemilik TV?`} run={() => resolve(p, false)} onDone={s.reload} />
                       </>
                     )}
-                  </td>
+                  </div></td>
                 </tr>
               );
             })}</tbody>
           </table></div>
         )}
       </Async>
+      <PromptDialog
+        open={!!flagTarget}
+        title={flagTarget ? `Tandai Sengketa Payout #${flagTarget.payoutIdOnchain}` : ''}
+        description="Hash bukti/alasan sengketa akan dicatat on-chain."
+        label="Alasan / URL bukti sengketa"
+        placeholder="contoh: TV mati saat jam tayang / https://..."
+        minLength={3}
+        confirmLabel="Tandai Sengketa"
+        confirmClass="red"
+        onConfirm={async (reason) => {
+          await api(`/admin/disputes/${flagTarget!.payoutIdOnchain}/flag`, { admin: true, body: { reason } });
+          s.reload();
+        }}
+        onClose={() => setFlagTarget(null)}
+      />
     </div>
   );
 }
@@ -207,22 +244,18 @@ function Moderation() {
     5000,
   );
   const devs = useAsync(() => api<{ devices: { address: string; name: string; status: string; hdmiConnected: boolean; online: boolean }[] }>('/devices?status=ALL'), [], 5000);
+  const [rejectId, setRejectId] = useState<string | null>(null);
 
   const setCampaign = (id: string, active: boolean) =>
     api(`/admin/campaigns/${id}/moderate`, { method: 'PATCH', admin: true, body: { status: active ? 'ACTIVE' : 'PAUSED' } });
-  const reject = async (id: string) => {
-    const reason = window.prompt('Alasan penolakan kampanye:');
-    if (!reason) throw new Error('Dibatalkan.');
-    return api(`/admin/campaigns/${id}/moderate`, { method: 'PATCH', admin: true, body: { status: 'REJECTED', reason } });
-  };
 
   return (
     <div className="stack">
-      <div className="card scroll">
+      <div className="card stack">
         <h3>Kampanye</h3>
         <Async state={camps} isEmpty={(d) => d.length === 0} empty={<p>Belum ada kampanye.</p>}>
           {(d) => (
-            <table>
+            <div className="scroll"><table>
               <thead><tr><th>ID</th><th>Materi</th><th>Pengiklan</th><th>Status</th><th>Aksi</th></tr></thead>
               <tbody>{d.map((c) => (
                 <tr key={c.id}>
@@ -230,23 +263,25 @@ function Moderation() {
                   <td>{c.title}<br />{c.mediaUrl && (c.mediaType === 'IMAGE' ? <img src={c.mediaUrl} alt="" className="thumb" /> : <a href={c.mediaUrl} target="_blank" rel="noreferrer">video</a>)}</td>
                   <td className="mono">{short(c.advertiser)}</td>
                   <td><Badge kind={c.status === 'ACTIVE' ? 'ok' : c.status === 'PAUSED' ? 'warn' : 'err'}>{c.status}</Badge>{c.moderationReason && <div className="muted">{c.moderationReason}</div>}</td>
-                  <td className="row">
+                  <td><div className="btn-group">
                     {(c.status === 'ACTIVE' || c.status === 'PAUSED') && (
                       <ActionButton className={`sm ${c.status === 'ACTIVE' ? 'red' : 'green'}`} label={c.status === 'ACTIVE' ? 'Nonaktifkan Kampanye' : 'Aktifkan Kampanye'} confirm={c.status === 'ACTIVE' ? `Nonaktifkan kampanye #${c.id}?` : undefined}
                         run={() => setCampaign(c.id, c.status !== 'ACTIVE')} onDone={camps.reload} />
                     )}
-                    {c.status !== 'REJECTED' && c.status !== 'ENDED' && <ActionButton className="sm white" label="Tolak" run={() => reject(c.id)} onDone={camps.reload} />}
-                  </td>
+                    {c.status !== 'REJECTED' && c.status !== 'ENDED' && (
+                      <button type="button" className="btn sm white" onClick={() => setRejectId(c.id)}>Tolak</button>
+                    )}
+                  </div></td>
                 </tr>))}</tbody>
-            </table>
+            </table></div>
           )}
         </Async>
       </div>
-      <div className="card scroll">
+      <div className="card stack">
         <h3>Perangkat</h3>
         <Async state={devs} isEmpty={(d) => d.devices.length === 0} empty={<p>Belum ada perangkat.</p>}>
           {(d) => (
-            <table>
+            <div className="scroll"><table>
               <thead><tr><th>Box</th><th>Status</th><th>Aksi</th></tr></thead>
               <tbody>{d.devices.map((x) => (
                 <tr key={x.address}>
@@ -257,10 +292,24 @@ function Moderation() {
                       run={() => api(`/devices/${x.address}`, { method: 'PATCH', admin: true, body: { status: x.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' } })} onDone={devs.reload} />
                   )}</td>
                 </tr>))}</tbody>
-            </table>
+            </table></div>
           )}
         </Async>
       </div>
+      <PromptDialog
+        open={!!rejectId}
+        title={rejectId ? `Tolak Kampanye #${rejectId}` : ''}
+        label="Alasan penolakan kampanye"
+        placeholder="contoh: Materi melanggar ketentuan"
+        required
+        confirmLabel="Tolak Kampanye"
+        confirmClass="red"
+        onConfirm={async (reason) => {
+          await api(`/admin/campaigns/${rejectId}/moderate`, { method: 'PATCH', admin: true, body: { status: 'REJECTED', reason } });
+          camps.reload();
+        }}
+        onClose={() => setRejectId(null)}
+      />
     </div>
   );
 }
@@ -269,34 +318,61 @@ interface WithdrawalRow { id: string; email: string; amountIdr: string; bankName
 
 function Withdrawals() {
   const s = useAsync(() => api<{ withdrawals: WithdrawalRow[] }>('/admin/withdrawals', { admin: true }).then((r) => r.withdrawals), [], 10000);
-  const process = (id: string, status: 'PAID' | 'REJECTED') => {
-    const note = window.prompt(status === 'PAID' ? 'Catatan transfer (mis. no. referensi bank):' : 'Alasan penolakan:') ?? undefined;
-    if (status === 'REJECTED' && !note) throw new Error('Dibatalkan.');
-    return api(`/admin/withdrawals/${id}`, { method: 'PATCH', admin: true, body: { status, note } });
-  };
+  const [modal, setModal] = useState<{ row: WithdrawalRow; status: 'PAID' | 'REJECTED' } | null>(null);
   return (
-    <div className="card stack scroll">
+    <div className="card stack">
       <h3>Penarikan Saldo Host</h3>
       <p className="muted">Transfer manual ke rekening pemilik TV, lalu tandai Sudah Ditransfer. Jika ditolak, saldo kembali otomatis.</p>
       <Async state={s} isEmpty={(d) => d.length === 0} empty={<p>Belum ada permintaan penarikan.</p>}>
         {(rows) => (
-          <table>
+          <div className="scroll"><table>
             <thead><tr><th>Tanggal</th><th>Host</th><th>Nominal</th><th>Rekening</th><th>Status</th><th>Aksi</th></tr></thead>
             <tbody>{rows.map((w) => (
               <tr key={w.id}>
-                <td>{fmtTime(w.createdAt)}</td><td>{w.email}</td><td className="mono">{idr(w.amountIdr)}</td>
+                <td>{fmtTime(w.createdAt)}</td><td>{w.email}</td><td className="num nowrap">{idr(w.amountIdr)}</td>
                 <td>{w.bankName} · <span className="mono">{w.accountNumber}</span><br />{w.accountHolder}</td>
                 <td><Badge kind={w.status === 'PAID' ? 'ok' : w.status === 'REJECTED' ? 'err' : 'warn'}>{w.status}</Badge>{w.note && <div className="muted">{w.note}</div>}</td>
-                <td className="stack">{w.status === 'REQUESTED' && (
-                  <>
-                    <ActionButton className="sm green" label="Sudah Ditransfer" run={() => process(w.id, 'PAID')} onDone={s.reload} />
-                    <ActionButton className="sm red" label="Tolak" confirm="Tolak permintaan penarikan ini?" run={() => process(w.id, 'REJECTED')} onDone={s.reload} />
-                  </>
+                <td>{w.status === 'REQUESTED' && (
+                  <div className="btn-group">
+                    <button type="button" className="btn sm green" onClick={() => setModal({ row: w, status: 'PAID' })}>Sudah Ditransfer</button>
+                    <button type="button" className="btn sm red" onClick={() => setModal({ row: w, status: 'REJECTED' })}>Tolak</button>
+                  </div>
                 )}</td>
               </tr>))}</tbody>
-          </table>
+          </table></div>
         )}
       </Async>
+      <PromptDialog
+        open={!!modal}
+        title={
+          modal
+            ? modal.status === 'PAID'
+              ? `Konfirmasi Transfer ${idr(modal.row.amountIdr)}`
+              : `Tolak Penarikan ${idr(modal.row.amountIdr)}`
+            : ''
+        }
+        description={
+          modal
+            ? modal.status === 'PAID'
+              ? `Rekening tujuan: ${modal.row.bankName} ${modal.row.accountNumber} (${modal.row.accountHolder})`
+              : 'Saldo akan otomatis dikembalikan ke host.'
+            : undefined
+        }
+        label={modal?.status === 'PAID' ? 'Catatan transfer (opsional)' : 'Alasan penolakan'}
+        placeholder={modal?.status === 'PAID' ? 'contoh: Ref BCA 123456' : 'contoh: Nomor rekening tidak valid'}
+        required={modal?.status === 'REJECTED'}
+        confirmLabel={modal?.status === 'PAID' ? 'Tandai Sudah Ditransfer' : 'Tolak Penarikan'}
+        confirmClass={modal?.status === 'PAID' ? 'green' : 'red'}
+        onConfirm={async (note) => {
+          await api(`/admin/withdrawals/${modal!.row.id}`, {
+            method: 'PATCH',
+            admin: true,
+            body: { status: modal!.status, note: note || undefined },
+          });
+          s.reload();
+        }}
+        onClose={() => setModal(null)}
+      />
     </div>
   );
 }
@@ -306,22 +382,22 @@ interface PaymentRow { orderId: string; email: string; title: string; grossIdr: 
 function Payments() {
   const s = useAsync(() => api<{ payments: PaymentRow[] }>('/admin/payments', { admin: true }).then((r) => r.payments), [], 10000);
   return (
-    <div className="card stack scroll">
+    <div className="card stack">
       <h3>Pembayaran Midtrans</h3>
       <Async state={s} isEmpty={(d) => d.length === 0} empty={<p>Belum ada order.</p>}>
         {(rows) => (
-          <table>
+          <div className="scroll"><table>
             <thead><tr><th>Order</th><th>Pengiklan</th><th>Nominal</th><th>Status</th><th>Kampanye / Tx</th><th>Aksi</th></tr></thead>
             <tbody>{rows.map((p) => (
               <tr key={p.orderId}>
                 <td className="mono">{p.orderId}<br /><span className="muted">{fmtTime(p.createdAt)}</span></td>
                 <td>{p.email}<br /><span className="muted">{p.title}</span></td>
-                <td className="mono">{idr(p.grossIdr)}</td>
+                <td className="num nowrap">{idr(p.grossIdr)}</td>
                 <td><Badge kind={PAY_STATUS[p.status]?.[1] ?? ''}>{p.status}</Badge> <span className="muted">{p.midtransStatus ?? '-'}</span>{p.error && <div className="alert">{p.error}</div>}</td>
                 <td>{p.campaignId ? `#${p.campaignId}` : '-'} <Tx hash={p.txHash} /></td>
                 <td>{(p.status === 'FAILED_ONCHAIN' || p.status === 'PAID') && <ActionButton className="sm" label="Ulangi Aktivasi" run={() => api(`/admin/payments/${p.orderId}/retry`, { admin: true, body: {} })} onDone={s.reload} />}</td>
               </tr>))}</tbody>
-          </table>
+          </table></div>
         )}
       </Async>
     </div>

@@ -137,7 +137,7 @@ export function PlacePicker({
     <div className="field place-picker" ref={wrapRef}>
       <label htmlFor={id}>{label}</label>
       {configured === false ? (
-        <div className="muted">Pencarian Google Maps belum aktif di server. Anda tetap bisa isi nama & lokasi tempat secara manual di bawah.</div>
+        <span className="help">Pencarian Google Maps belum aktif di server. Anda tetap bisa isi nama &amp; lokasi tempat secara manual di bawah.</span>
       ) : (
         <>
           <input
@@ -146,6 +146,7 @@ export function PlacePicker({
             role="combobox"
             aria-expanded={open}
             aria-controls={`${id}-list`}
+            aria-activedescendant={open && activeIdx >= 0 ? `${id}-opt-${activeIdx}` : undefined}
             aria-autocomplete="list"
             placeholder="Ketik nama tempat usaha atau alamat (contoh: Kopi Kenangan Sudirman)"
             value={query}
@@ -154,12 +155,12 @@ export function PlacePicker({
             onFocus={() => suggestions.length > 0 && setOpen(true)}
             onKeyDown={onKeyDown}
           />
-          {loading && <div className="muted">Mencari di Google Maps...</div>}
-          {picking && <div className="muted">Mengambil detail lokasi & foto...</div>}
+          {loading && <span className="help">Mencari di Google Maps...</span>}
+          {picking && <span className="help">Mengambil detail lokasi &amp; info tempat...</span>}
           {open && suggestions.length > 0 && (
             <ul id={`${id}-list`} role="listbox" className="place-list">
               {suggestions.map((s, idx) => (
-                <li key={s.placeId} role="option" aria-selected={idx === activeIdx}>
+                <li id={`${id}-opt-${idx}`} key={s.placeId} role="option" aria-selected={idx === activeIdx}>
                   <button
                     type="button"
                     className={`place-opt ${idx === activeIdx ? 'on' : ''}`}

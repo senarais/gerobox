@@ -77,40 +77,45 @@ function ListInner({ u }: { u: User }) {
       </div>
       {order && <OrderTracker orderId={order} onActive={s.reload} />}
       {pays.data && pays.data.length > 0 && (
-        <div className="card scroll">
+        <div className="card stack">
           <h3>Pembayaran</h3>
-          <table>
+          <div className="scroll"><table>
             <thead><tr><th>Order</th><th>Kampanye</th><th>Nominal</th><th>Status</th></tr></thead>
             <tbody>{pays.data.map((p) => (
               <tr key={p.orderId}>
                 <td className="mono">{p.orderId}<br /><span className="muted">{fmtTime(p.createdAt)}</span></td>
                 <td>{p.title}</td>
-                <td className="mono">{idr(p.grossIdr)}</td>
+                <td className="num nowrap">{idr(p.grossIdr)}</td>
                 <td><Badge kind={PAY_STATUS[p.status]?.[1] ?? ''}>{PAY_STATUS[p.status]?.[0] ?? p.status}</Badge></td>
               </tr>))}</tbody>
-          </table>
+          </table></div>
         </div>
       )}
       <Async state={s} isEmpty={(d) => d.length === 0} empty={<><WarungTvScene /><p>Belum ada kampanye.</p><a className="btn" href="/advertiser/new">Buat Kampanye Pertama</a></>}>
         {(rows) => (
           <>
             <div className="grid">
-              <div className="card y"><div className="muted">Kampanye Aktif</div><div className="big mono">{rows.filter((c) => c.status === 'ACTIVE').length}</div></div>
-              <div className="card g"><div className="muted">Total Tayang Valid</div><div className="big mono">{rows.reduce((t, c) => t + (c.validPlays ?? 0), 0)}</div></div>
-              <div className="card b"><div className="muted">Total Sisa Anggaran</div><div className="big mono">{idr(rows.reduce((t, c) => t + remaining(c), 0n))}</div></div>
+              <div className="card"><div className="muted">Kampanye Aktif</div><div className="big">{rows.filter((c) => c.status === 'ACTIVE').length}</div></div>
+              <div className="card"><div className="muted">Total Tayang Valid</div><div className="big">{rows.reduce((t, c) => t + (c.validPlays ?? 0), 0)}</div></div>
+              <div className="card"><div className="muted">Total Sisa Anggaran</div><div className="big">{idr(rows.reduce((t, c) => t + remaining(c), 0n))}</div></div>
             </div>
             <div className="scroll"><table>
-              <thead><tr><th>ID & Materi</th><th>Target & Slot</th><th>Tayang Valid</th><th>Sisa / Anggaran</th><th>Status</th><th>Aksi</th></tr></thead>
+              <thead><tr><th>ID &amp; Materi</th><th>Target &amp; Slot</th><th>Tayang Valid</th><th>Sisa / Anggaran</th><th>Status</th><th>Aksi</th></tr></thead>
               <tbody>{rows.map((c) => {
                 const pct = Number((remaining(c) * 100n) / (BigInt(c.budget) || 1n));
                 return (
                   <tr key={c.id}>
-                    <td><b>#{c.id}</b> {c.title}<br /><Badge kind="info">{c.format === 'LBAR' ? 'Letter-L' : 'Fullscreen 15d'}</Badge></td>
-                    <td>{c.deviceAddresses?.length ?? 0} layar · {c.slotTier === 'PRIME' ? 'Prime Time' : 'Reguler'}<br /><span className="mono">{hh(c.slotStartHour)} - {hh(c.slotEndHour)} · {c.slotsPerHour} slot/jam</span></td>
-                    <td className="mono">{c.validPlays ?? 0}</td>
-                    <td><div className="progress"><div style={{ width: `${pct}%` }} /></div><span className="mono">{idr(remaining(c))} / {idr(c.budget)}</span></td>
+                    <td><b>#{c.id}</b> {c.title}<br /><Badge kind="info" plain>{c.format === 'LBAR' ? 'Letter-L' : 'Fullscreen 15d'}</Badge></td>
+                    <td>
+                      <div className="cell-stack">
+                        <span>{c.deviceAddresses?.length ?? 0} layar · {c.slotTier === 'PRIME' ? 'Prime Time' : 'Reguler'}</span>
+                        <span className="cell-sub num nowrap">{hh(c.slotStartHour)} - {hh(c.slotEndHour + 1)} · {c.slotsPerHour} slot/jam</span>
+                      </div>
+                    </td>
+                    <td className="num">{c.validPlays ?? 0}</td>
+                    <td><div className="progress"><div style={{ width: `${pct}%` }} /></div><span className="num nowrap">{idr(remaining(c))} / {idr(c.budget)}</span></td>
                     <td>{statusBadge(c.status)}</td>
-                    <td><a className="btn sm white" href={`/advertiser/campaigns/${c.id}`}>Detail & Bukti</a></td>
+                    <td><a className="btn sm white" href={`/advertiser/campaigns/${c.id}`}>Detail &amp; Bukti</a></td>
                   </tr>
                 );
               })}</tbody>
@@ -199,6 +204,10 @@ function Wizard() {
   const pricePerPlay = rangeOk ? inRange.reduce((m, x) => (x.price > m ? x.price : m), 0n) : 0n;
   const priceMismatch = inRange.some((m) => m.priceMismatch);
 
+  useEffect(() => {
+    if (maxBuy > 0 && slotsPerHour > maxBuy) setSlotsPerHour(maxBuy);
+  }, [maxBuy, slotsPerHour]);
+
   const pickHour = (h: number) => {
     const m = merged[h];
     if (!m?.isOpen || m.tier !== tier) return;
@@ -217,7 +226,16 @@ function Wizard() {
 
   const budgetIdr = toIdr(budget);
   const endsAtMs = new Date(endsAt).getTime();
-  const step3Ok = rangeOk && media && budgetIdr >= 10_000n && budgetIdr >= pricePerPlay && pricePerPlay > 0n && endsAtMs > Date.now() + 10 * 60_000 && title.trim();
+  const step3Err =
+    budgetIdr < 10_000n
+      ? 'Total anggaran minimal Rp 10.000.'
+      : pricePerPlay > 0n && budgetIdr < pricePerPlay
+        ? `Anggaran minimal harus cukup untuk 1 tayang (${idr(pricePerPlay)}).`
+        : !Number.isFinite(endsAtMs) || endsAtMs <= Date.now() + 10 * 60_000
+          ? 'Waktu berakhir minimal 10 menit dari sekarang.'
+          : '';
+  const step3Ok = rangeOk && media && !step3Err && pricePerPlay > 0n && title.trim();
+  const hasFilter = !!(filter.search || filter.category || filter.openAt !== '' || filter.liveOnly);
 
   /** Simpan draft + buat order Midtrans, lalu pindah ke halaman pembayaran Snap (sandbox). */
   async function payAndCreate() {
@@ -251,56 +269,108 @@ function Wizard() {
       {step === 1 && (
         <>
           <div className="card form-row">
-            <div className="field" style={{ flex: 2 }}><label htmlFor="s">Cari lokasi / nama</label><input id="s" value={filter.search} onChange={(e) => setFilter({ ...filter, search: e.target.value })} /></div>
-            <div className="field"><label htmlFor="c">Kategori</label>
+            <div className="field wide">
+              <label htmlFor="s">Cari lokasi / nama tempat</label>
+              <input id="s" placeholder="contoh: Tebet atau Kopi" value={filter.search} onChange={(e) => setFilter({ ...filter, search: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="c">Kategori</label>
               <select id="c" value={filter.category} onChange={(e) => setFilter({ ...filter, category: e.target.value })}>
                 <option value="">Semua</option>{Object.entries(CATEGORY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select></div>
-            <div className="field"><label htmlFor="o">Buka di jam</label><input id="o" type="number" min={0} max={23} value={filter.openAt} onChange={(e) => setFilter({ ...filter, openAt: e.target.value })} /></div>
-            <label className="row" style={{ textTransform: 'none' }}><input type="checkbox" checked={filter.liveOnly} onChange={(e) => setFilter({ ...filter, liveOnly: e.target.checked })} /> Hanya Online & HDMI Aktif</label>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="o">Buka di jam</label>
+              <select id="o" className="num" value={filter.openAt} onChange={(e) => setFilter({ ...filter, openAt: e.target.value })}>
+                <option value="">Semua jam</option>
+                {Array.from({ length: 24 }, (_, h) => (
+                  <option key={h} value={String(h)}>{hh(h)}</option>
+                ))}
+              </select>
+            </div>
+            <label className="check-row">
+              <input type="checkbox" checked={filter.liveOnly} onChange={(e) => setFilter({ ...filter, liveOnly: e.target.checked })} />
+              Hanya Online &amp; HDMI Aktif
+            </label>
+            {hasFilter && (
+              <button
+                type="button"
+                className="btn sm white"
+                onClick={() => setFilter({ search: '', category: '', openAt: '', liveOnly: false })}
+              >
+                Reset Filter
+              </button>
+            )}
           </div>
           <Async state={devices} isEmpty={(d) => d.devices.length === 0} empty={<p>Tidak ada layar aktif yang cocok dengan filter.</p>}>
-            {(d) => (
-              <div className="scroll"><table>
-                <thead><tr><th>Pilih</th><th>Tempat</th><th>Status</th><th>Jam Buka</th><th>Tarif</th><th>Sisa Slot</th></tr></thead>
-                <tbody>{d.devices.filter((x) => !filter.liveOnly || (x.online && x.hdmiConnected)).map((x) => (
-                  <tr key={x.address}>
-                    <td><input type="checkbox" aria-label={`pilih ${x.name}`} checked={selected.includes(x.address)}
-                      onChange={(e) => toggleDevice(x.address, e.target.checked)} /></td>
-                    <td>
-                      <div className="venue-cell">
-                        {x.placePhotoUrls[0] ? (
-                          <img className="venue-thumb" src={x.placePhotoUrls[0]} alt={x.name} loading="lazy" />
-                        ) : (
-                          <div className="venue-thumb-empty" aria-hidden="true">TV</div>
-                        )}
-                        <div className="venue-info">
-                          <div className="row">
-                            <b>{x.name}</b>
-                            {x.placeRating !== null && (
-                              <span className="rating-pill">
-                                ★ {x.placeRating.toFixed(1)}
-                                {x.placeUserRatingsTotal !== null ? ` (${x.placeUserRatingsTotal})` : ''}
-                              </span>
-                            )}
-                          </div>
-                          <div className="muted">{CATEGORY_LABEL[x.category]} · {x.formattedAddress || x.locationLabel || '-'}</div>
-                          <div className="row">
-                            <button type="button" className="btn sm white" onClick={() => setProfileDev(x)}>Profil Tempat</button>
-                            {x.googleMapsUri && (
-                              <a className="btn sm white" href={x.googleMapsUri} target="_blank" rel="noreferrer">Google Maps ↗</a>
-                            )}
+            {(d) => {
+              const filtered = d.devices.filter((x) => !filter.liveOnly || (x.online && x.hdmiConnected));
+              if (filtered.length === 0) {
+                return (
+                  <div className="state">
+                    <p>Tidak ada layar yang sedang Online &amp; HDMI Aktif.</p>
+                    <button type="button" className="btn sm white" onClick={() => setFilter({ ...filter, liveOnly: false })}>
+                      Tampilkan Semua Layar
+                    </button>
+                  </div>
+                );
+              }
+              return (
+                <div className="scroll"><table>
+                  <thead><tr><th>Pilih</th><th>Tempat</th><th>Status</th><th>Jam Buka</th><th>Tarif</th><th>Sisa Slot</th></tr></thead>
+                  <tbody>{filtered.map((x) => (
+                    <tr key={x.address}>
+                      <td>
+                        <label className="check-hit">
+                          <input type="checkbox" aria-label={`pilih ${x.name}`} checked={selected.includes(x.address)}
+                            onChange={(e) => toggleDevice(x.address, e.target.checked)} />
+                        </label>
+                      </td>
+                      <td>
+                        <div className="venue-cell">
+                          {x.placePhotoUrls[0] ? (
+                            <img className="venue-thumb" src={x.placePhotoUrls[0]} alt={x.name} loading="lazy" />
+                          ) : (
+                            <div className="venue-thumb-empty" aria-hidden="true">TV</div>
+                          )}
+                          <div className="venue-info">
+                            <div className="row">
+                              <b>{x.name}</b>
+                              {x.placeRating !== null && (
+                                <span className="rating-pill">
+                                  ★ {x.placeRating.toFixed(1)}
+                                  {x.placeUserRatingsTotal !== null ? ` (${x.placeUserRatingsTotal})` : ''}
+                                </span>
+                              )}
+                            </div>
+                            <div className="muted">{CATEGORY_LABEL[x.category]} · {x.formattedAddress || x.locationLabel || '-'}</div>
+                            <div className="btn-group">
+                              <button type="button" className="btn sm white" onClick={() => setProfileDev(x)}>Profil Tempat</button>
+                              {x.googleMapsUri && (
+                                <a className="btn sm white" href={x.googleMapsUri} target="_blank" rel="noreferrer">Google Maps ↗</a>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
-                    <td><Badge kind={x.online ? 'ok' : 'err'}>{x.online ? 'Online' : 'Offline'}</Badge> <Badge kind={x.hdmiConnected ? 'ok' : 'err'}>{x.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
-                    <td className="mono">{hh(x.openHour)} - {hh(x.closeHour % 24)}</td>
-                    <td className="mono">Reg {idr(x.regularPrice)} · Prime {idr(x.primePrice)}</td>
-                    <td className="mono">Reg {x.availableSlotsSummary.regularAvailable} · Prime {x.availableSlotsSummary.primeAvailable}</td>
-                  </tr>))}</tbody>
-              </table></div>
-            )}
+                      </td>
+                      <td><Badge kind={x.online ? 'ok' : 'err'}>{x.online ? 'Online' : 'Offline'}</Badge> <Badge kind={x.hdmiConnected ? 'ok' : 'err'}>{x.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
+                      <td className="num nowrap">{hh(x.openHour)} - {hh(x.closeHour)}</td>
+                      <td className="num">
+                        <div className="cell-stack">
+                          <span className="nowrap">Reg {idr(x.regularPrice)}</span>
+                          <span className="cell-sub nowrap">Prime {idr(x.primePrice)}</span>
+                        </div>
+                      </td>
+                      <td className="num">
+                        <div className="cell-stack">
+                          <span className="nowrap">Reg {x.availableSlotsSummary.regularAvailable}</span>
+                          <span className="cell-sub nowrap">Prime {x.availableSlotsSummary.primeAvailable}</span>
+                        </div>
+                      </td>
+                    </tr>))}</tbody>
+                </table></div>
+              );
+            }}
           </Async>
 
           <VenueProfileModal
@@ -314,9 +384,15 @@ function Wizard() {
             <div className="card stack">
               <div className="row">
                 <b>Tier:</b>
-                <button type="button" className={`btn sm ${tier === 'REGULAR' ? 'black' : 'white'}`} onClick={() => { setTier('REGULAR'); setRange(null); }}>Reguler</button>
-                <button type="button" className={`btn sm ${tier === 'PRIME' ? 'black' : 'white'}`} onClick={() => { setTier('PRIME'); setRange(null); }}>Prime Time</button>
+                <button type="button" aria-pressed={tier === 'REGULAR'} className={`btn sm ${tier === 'REGULAR' ? 'black' : 'white'}`} onClick={() => { setTier('REGULAR'); setRange(null); }}>Reguler</button>
+                <button type="button" aria-pressed={tier === 'PRIME'} className={`btn sm ${tier === 'PRIME' ? 'black' : 'white'}`} onClick={() => { setTier('PRIME'); setRange(null); }}>Prime Time</button>
                 <span className="muted">Klik jam awal lalu jam akhir.</span>
+              </div>
+              <div className="hour-legend" aria-hidden="true">
+                <span><span className="swatch closed" /> Tutup</span>
+                <span><span className="swatch" /> Reguler</span>
+                <span><span className="swatch prime" /> Prime</span>
+                <span><span className="swatch sel" /> Dipilih</span>
               </div>
               <Async state={slots}>
                 {() => (
@@ -325,24 +401,36 @@ function Wizard() {
                       const usable = m.isOpen && m.tier === tier;
                       const sel = range && m.hour >= range[0] && m.hour <= range[1];
                       return (
-                        <button key={m.hour} type="button" disabled={!usable} onClick={() => pickHour(m.hour)}
+                        <button key={m.hour} type="button" disabled={!usable} aria-pressed={!!sel} onClick={() => pickHour(m.hour)}
                           className={`hour ${!m.isOpen ? 'closed' : ''} ${m.tier === 'PRIME' ? 'prime' : ''} ${sel ? 'sel' : ''}`}>
                           <b>{hh(m.hour)}</b>
-                          {!m.isOpen ? 'Tutup' : m.tier === 'MIXED' ? 'Tier campur' : m.available === 0 ? `Penuh 0/${m.max}` : `Tersisa ${m.available}/${m.max}`}
+                          <span>{!m.isOpen ? 'Tutup' : m.tier === 'MIXED' ? 'Tier campur' : m.available === 0 ? `Penuh 0/${m.max}` : `Sisa ${m.available}/${m.max}`}</span>
                         </button>
                       );
                     })}
                   </div>
                 )}
               </Async>
-              {range && !rangeOk && <div className="alert">Rentang harus buka di semua layar, tier sama, dan masih ada kuota.</div>}
+              {range && (
+                <div className="row between">
+                  <span className="num">
+                    Dipilih: <b className="nowrap">{hh(range[0])} - {hh(range[1] + 1)}</b> ({range[1] - range[0] + 1} jam · {tier === 'PRIME' ? 'Prime Time' : 'Reguler'})
+                  </span>
+                  <button type="button" className="btn sm white" onClick={() => setRange(null)}>Reset pilihan</button>
+                </div>
+              )}
+              {range && !rangeOk && <div className="alert" role="alert">Rentang harus buka di semua layar, tier sama, dan masih ada kuota.</div>}
               {rangeOk && (
                 <div className="form-row">
-                  <div className="field"><label htmlFor="sp">Slot per jam (1-{maxBuy})</label>
-                    <input id="sp" type="number" min={1} max={maxBuy} value={slotsPerHour} onChange={(e) => setSlotsPerHour(Math.max(1, Math.min(maxBuy, +e.target.value)))} /></div>
+                  <div className="field">
+                    <label htmlFor="sp">Slot per jam (1-{maxBuy})</label>
+                    <input id="sp" className="num" inputMode="numeric" type="number" min={1} max={maxBuy} value={slotsPerHour} onChange={(e) => setSlotsPerHour(Math.max(1, Math.min(maxBuy, +e.target.value)))} />
+                  </div>
                   <button type="button" className="btn sm pink" onClick={() => setSlotsPerHour(maxBuy)}>Ambil Semua Slot</button>
-                  <span className="mono">Tarif terkunci: {idr(pricePerPlay)} / tayang</span>
-                  {priceMismatch && <Badge kind="warn">Tarif layar berbeda, dipakai tarif tertinggi</Badge>}
+                  <div className="form-meta">
+                    <span className="num">Tarif terkunci: <b className="nowrap">{idr(pricePerPlay)}</b> / tayang</span>
+                    {priceMismatch && <Badge kind="warn">Tarif layar berbeda, dipakai tarif tertinggi</Badge>}
+                  </div>
                 </div>
               )}
               <div><button type="button" className="btn" disabled={!rangeOk || slotsPerHour > maxBuy} onClick={() => setStep(2)}>Lanjut</button></div>
@@ -354,13 +442,13 @@ function Wizard() {
       {step === 2 && (
         <div className="grid">
           <div className="card stack">
-            <div className="field"><label htmlFor="t">Judul Kampanye</label><input id="t" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
+            <div className="field"><label htmlFor="t">Judul Kampanye</label><input id="t" placeholder="contoh: Promo Kopi Susu Pagi" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
             <MediaUploader onUploaded={setMedia} />
-            {media && <div className="muted">Materi terunggah · {(media.sizeBytes / 1024).toFixed(0)} KB</div>}
+            {media && <span className="help num">Materi terunggah · {(media.sizeBytes / 1024).toFixed(0)} KB</span>}
             <div className="row">
               <b>Format:</b>
-              <button type="button" className={`btn sm ${format === 'FULLSCREEN' ? 'black' : 'white'}`} onClick={() => setFormat('FULLSCREEN')}>Fullscreen (15 dtk)</button>
-              <button type="button" className={`btn sm ${format === 'LBAR' ? 'black' : 'white'}`} onClick={() => setFormat('LBAR')}>Letter-L</button>
+              <button type="button" aria-pressed={format === 'FULLSCREEN'} className={`btn sm ${format === 'FULLSCREEN' ? 'black' : 'white'}`} onClick={() => setFormat('FULLSCREEN')}>Fullscreen (15 dtk)</button>
+              <button type="button" aria-pressed={format === 'LBAR'} className={`btn sm ${format === 'LBAR' ? 'black' : 'white'}`} onClick={() => setFormat('LBAR')}>Letter-L</button>
             </div>
             <div className="row">
               <button type="button" className="btn white" onClick={() => setStep(1)}>Kembali</button>
@@ -374,26 +462,35 @@ function Wizard() {
       {step === 3 && (
         <div className="grid">
           <div className="card stack">
-            <div className="field"><label htmlFor="b">Total Anggaran (Rupiah, min Rp10.000)</label><input id="b" className="mono" inputMode="numeric" value={budget} onChange={(e) => setBudget(e.target.value)} /></div>
+            <div className="field">
+              <label htmlFor="b">Total Anggaran (Rupiah, min Rp10.000)</label>
+              <input id="b" className="num" inputMode="numeric" placeholder="contoh: 50000" value={budget} onChange={(e) => setBudget(e.target.value)} />
+              <span className="help num">= {idr(budgetIdr)}</span>
+            </div>
             <div className="field"><label htmlFor="e">Berakhir</label><input id="e" type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></div>
             {DEMO_MODE && (
               <div className="row">
                 {[['+15 Menit', 900_000], ['+1 Jam', 3600_000], ['+1 Hari', 86_400_000]].map(([l, ms]) => (
-                  <button key={l} className="btn sm white" onClick={() => setEndsAt(toLocalInput(Date.now() + (ms as number)))}>{l}</button>
+                  <button key={l} type="button" className="btn sm white" onClick={() => setEndsAt(toLocalInput(Date.now() + (ms as number)))}>{l}</button>
                 ))}
               </div>
             )}
+            {step3Err && <div className="alert" role="alert">{step3Err}</div>}
             <div className="row">
-              <ActionButton className="black" label={`Bayar ${idr(budgetIdr)} via Midtrans`} disabled={!step3Ok} run={payAndCreate} />
               <button type="button" className="btn white" onClick={() => setStep(2)}>Kembali</button>
+              <ActionButton className="black" label={`Bayar ${idr(budgetIdr)} via Midtrans`} disabled={!step3Ok} run={payAndCreate} />
             </div>
           </div>
           <div className="card y stack">
             <h3>Ringkasan Biaya</h3>
-            <div>{selected.length} STB · {tier === 'PRIME' ? 'Prime Time' : 'Reguler'} · <span className="mono">{range ? `${hh(range[0])} - ${hh(range[1])}` : '-'}</span> · {slotsPerHour} slot/jam</div>
-            <div>Format: {format === 'LBAR' ? 'Letter-L' : 'Fullscreen (15 dtk)'}</div>
-            <div className="mono">Tarif {idr(pricePerPlay)} / tayang · Anggaran {idr(budgetIdr)}</div>
-            <div className="mono">Estimasi maks tayang: {pricePerPlay > 0n ? (budgetIdr / pricePerPlay).toString() : '-'}</div>
+            <div className="kv-list">
+              <div className="kv-row"><span>Layar &amp; Tier</span><strong>{selected.length} STB · {tier === 'PRIME' ? 'Prime Time' : 'Reguler'}</strong></div>
+              <div className="kv-row"><span>Jam Tayang</span><strong className="nowrap">{range ? `${hh(range[0])} - ${hh(range[1] + 1)}` : '-'} ({slotsPerHour} slot/jam)</strong></div>
+              <div className="kv-row"><span>Format</span><strong>{format === 'LBAR' ? 'Letter-L' : 'Fullscreen (15 dtk)'}</strong></div>
+              <div className="kv-row"><span>Tarif / Tayang</span><strong className="nowrap">{idr(pricePerPlay)}</strong></div>
+              <div className="kv-row"><span>Total Anggaran</span><strong className="nowrap">{idr(budgetIdr)}</strong></div>
+              <div className="kv-row"><span>Estimasi Maks Tayang</span><strong>{pricePerPlay > 0n ? `${(budgetIdr / pricePerPlay).toString()}x` : '-'}</strong></div>
+            </div>
             <p className="muted">Pembayaran lewat Midtrans (QRIS, VA, e-wallet, kartu). Saldo hanya terpakai untuk tayangan yang lolos verifikasi.</p>
           </div>
         </div>
@@ -442,8 +539,15 @@ function MediaUploader({ onUploaded }: { onUploaded: (m: Media) => void }) {
     <div className="field">
       <label htmlFor="f">Materi Iklan (MP4/WebM/JPG/PNG, maks 20 MB)</label>
       <input id="f" type="file" accept="video/mp4,video/webm,image/jpeg,image/png" onChange={(e) => onFile(e.target.files?.[0])} />
-      {pct !== null && <div className="progress"><div style={{ width: `${pct}%` }} /></div>}
-      {err && <div className="alert">{err}</div>}
+      {pct !== null && (
+        <div className="stack">
+          <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div style={{ width: `${pct}%` }} />
+          </div>
+          <span className="help num">Mengunggah... {pct}%</span>
+        </div>
+      )}
+      {err && <div className="alert" role="alert">{err}</div>}
     </div>
   );
 }
@@ -503,14 +607,14 @@ export function AdvertiserDetail({ id }: { id: string }) {
               </div>
             </div>
             <div className="grid">
-              <div className="card g"><div className="muted">Tayang Valid</div><div className="big mono">{d.totals.validPlays}</div></div>
-              <div className={`card ${d.totals.rejectedPlays > 0 ? 'r' : ''}`}><div className="muted">Log Ditolak</div><div className="big mono">{d.totals.rejectedPlays}</div></div>
-              <div className="card y">
+              <div className="card"><div className="muted">Tayang Valid</div><div className="big">{d.totals.validPlays}</div></div>
+              <div className={`card ${d.totals.rejectedPlays > 0 ? 'r' : ''}`}><div className="muted">Log Ditolak</div><div className="big">{d.totals.rejectedPlays}</div></div>
+              <div className="card">
                 <div className="muted">Sisa Anggaran</div>
-                <div className="big mono">{idr(d.totals.remainingBudgetIdr)}</div>
-                <span className="stat-sub mono">Terpakai: {idr(d.totals.spentIdr)}</span>
+                <div className="big">{idr(d.totals.remainingBudgetIdr)}</div>
+                <span className="stat-sub num">Terpakai: {idr(d.totals.spentIdr)}</span>
               </div>
-              <div className="card b"><div className="muted">Bukti Screenshot</div><div className="big mono">{d.screenshots.length}</div></div>
+              <div className="card"><div className="muted">Bukti Screenshot</div><div className="big">{d.screenshots.length}</div></div>
             </div>
 
             <div className="card">
@@ -518,14 +622,14 @@ export function AdvertiserDetail({ id }: { id: string }) {
               {hours.length === 0 ? <div className="state">Belum ada tayangan.</div> : (
                 <>
                   <div className="bars">{hours.map((h) => <div key={h.hour} style={{ height: `${(h.validPlays / maxBar) * 100}%` }} title={`${hh(h.hour)}: ${h.validPlays} valid, ${h.rejectedPlays} ditolak`}><span>{h.validPlays}</span></div>)}</div>
-                  <div className="bar-labels mono">{hours.map((h) => <span key={h.hour}>{hh(h.hour)}</span>)}</div>
+                  <div className="bar-labels num">{hours.map((h) => <span key={h.hour}>{hh(h.hour)}</span>)}</div>
                 </>
               )}
             </div>
 
-            <div className="card scroll">
+            <div className="card stack">
               <h3>Kinerja per Box</h3>
-              <table>
+              <div className="scroll"><table>
                 <thead><tr><th>Venue</th><th>Status</th><th>Valid</th><th>Ditolak</th><th>Biaya</th><th>Tayang Terakhir</th></tr></thead>
                 <tbody>{d.byDevice.map((b) => (
                   <tr key={b.deviceAddress}>
@@ -540,9 +644,9 @@ export function AdvertiserDetail({ id }: { id: string }) {
                       )}
                     </td>
                     <td><Badge kind={b.online ? 'ok' : 'err'}>{b.online ? 'Online' : 'Offline'}</Badge> <Badge kind={b.hdmiConnected ? 'ok' : 'err'}>{b.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
-                    <td className="mono">{b.validPlays}</td><td className="mono">{b.rejectedPlays}</td><td className="mono">{idr(b.spentIdr)}</td><td>{fmtTime(b.lastPlayedAt)}</td>
+                    <td className="num">{b.validPlays}</td><td className="num">{b.rejectedPlays}</td><td className="num nowrap">{idr(b.spentIdr)}</td><td>{fmtTime(b.lastPlayedAt)}</td>
                   </tr>))}</tbody>
-              </table>
+              </table></div>
             </div>
 
             <div className="card">
@@ -561,19 +665,19 @@ export function AdvertiserDetail({ id }: { id: string }) {
               )}
             </div>
 
-            <div className="card scroll">
+            <div className="card stack">
               <h3>Riwayat Tagihan</h3>
               {d.settlements.length === 0 ? <div className="state">Belum ada tagihan.</div> : (
-                <table>
+                <div className="scroll"><table>
                   <thead><tr><th>No.</th><th>STB</th><th>Tayang</th><th>Bagian Host</th><th>Kode Bukti</th><th>Status</th><th>Bukti</th></tr></thead>
                   <tbody>{d.settlements.map((x) => (
                     <tr key={x.payoutIdOnchain}>
-                      <td className="mono">#{x.payoutIdOnchain}</td><td className="mono">{short(x.deviceAddress)}</td><td className="mono">{x.plays}</td><td className="mono">{idr(x.amountIdr)}</td>
+                      <td className="mono">#{x.payoutIdOnchain}</td><td className="mono">{short(x.deviceAddress)}</td><td className="num">{x.plays}</td><td className="num nowrap">{idr(x.amountIdr)}</td>
                       <td><Hash v={x.proofRoot} /></td>
                       <td>{x.slashed ? <Badge kind="err">Dibatalkan</Badge> : x.disputed ? <Badge kind="err">Dalam Sengketa</Badge> : <Badge kind="warn">Masa Verifikasi</Badge>}</td>
                       <td><Tx hash={x.txHash} /></td>
                     </tr>))}</tbody>
-                </table>
+                </table></div>
               )}
             </div>
           </div>

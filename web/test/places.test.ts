@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 const { extractLocationLabel, isValidPhotoName, parsePlaceDetails, placePhotoProxyUrl } = await import('@/server/services/places');
 const { inspectVenuePhoto, isOwnVenuePhotoUrl, MAX_VENUE_PHOTO_BYTES } = await import('@/server/storage/storage');
+const { formatHourRanges } = await import('@/client/lib/format');
 
 describe('places helpers', () => {
   it('validates Google Places v1 photo resource names', () => {
@@ -150,5 +151,14 @@ describe('venue photo upload helpers', () => {
     );
     expect(isOwnVenuePhotoUrl(`${supa}/storage/v1/object/public/other/venues/0xabc/a.jpg`, supa, 'media')).toBe(false);
     expect(isOwnVenuePhotoUrl(`${supa}/storage/v1/object/public/media/venues/../a.jpg`, supa, 'media')).toBe(false);
+  });
+});
+
+describe('formatHourRanges', () => {
+  it('formats empty, single, contiguous, disjoint, and midnight hours', () => {
+    expect(formatHourRanges([])).toBe('-');
+    expect(formatHourRanges([9])).toBe('09:00-10:00');
+    expect(formatHourRanges([11, 12, 13, 17, 18, 19, 20])).toBe('11:00-14:00, 17:00-21:00');
+    expect(formatHourRanges([20, 18, 18, 23, -1, 24])).toBe('18:00-19:00, 20:00-21:00, 23:00-24:00');
   });
 });

@@ -71,7 +71,7 @@ export function VenueProfileModal({
         <div className="venue-dialog-inner stack">
           <div className="row between">
             <div>
-              <h2 id="venue-modal-title" style={{ marginBottom: 4 }}>
+              <h2 id="venue-modal-title" className="modal-title">
                 {device.name}
               </h2>
               <div className="row">
@@ -125,18 +125,30 @@ export function VenueProfileModal({
                 </a>
               </div>
             )}
-            <div className="mono">
-              Jam Tayang STB: {hh(device.openHour)} - {hh(device.closeHour % 24)} · Reguler {idr(device.regularPrice)} · Prime{' '}
-              {idr(device.primePrice)}
+          </div>
+
+          <div className="kv-grid">
+            <div className="kv-item">
+              <span className="kv-label">Jam Tayang STB</span>
+              <span className="kv-val"><span className="nowrap">{hh(device.openHour)} - {hh(device.closeHour)}</span></span>
             </div>
-            <div className="mono">
-              Sisa Slot: Reguler {device.availableSlotsSummary.regularAvailable} · Prime {device.availableSlotsSummary.primeAvailable}
+            <div className="kv-item">
+              <span className="kv-label">Sisa Slot Hari Ini</span>
+              <span className="kv-val">Reg {device.availableSlotsSummary.regularAvailable} · Prime {device.availableSlotsSummary.primeAvailable}</span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Tarif Reguler</span>
+              <span className="kv-val"><span className="nowrap">{idr(device.regularPrice)}</span><span className="cell-sub">/ tayang</span></span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Tarif Prime</span>
+              <span className="kv-val"><span className="nowrap">{idr(device.primePrice)}</span><span className="cell-sub">/ tayang</span></span>
             </div>
           </div>
 
           {device.placeOpeningHours.length > 0 && (
             <div className="card stack">
-              <h3 style={{ marginBottom: 4 }}>Jam Buka (Google Maps)</h3>
+              <h3 className="modal-title">Jam Buka (Google Maps)</h3>
               <ul className="hours-list">
                 {device.placeOpeningHours.map((line) => (
                   <li key={line}>{line}</li>

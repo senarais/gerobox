@@ -10,6 +10,25 @@ export const toIdr = (v: string) => {
 export const short = (a?: string | null, n = 4) => (a ? `${a.slice(0, 2 + n)}...${a.slice(-n)}` : '-');
 export const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
+/** Gabungkan daftar jam berurutan menjadi rentang ringkas, mis. [11,12,13,17,18] -> "11:00-14:00, 17:00-19:00". */
+export function formatHourRanges(hours: number[]): string {
+  const sorted = [...new Set(hours.filter((h) => Number.isInteger(h) && h >= 0 && h <= 23))].sort((a, b) => a - b);
+  if (sorted.length === 0) return '-';
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      ranges.push(`${hh(start)}-${hh(prev + 1)}`);
+      start = prev = sorted[i];
+    }
+  }
+  ranges.push(`${hh(start)}-${hh(prev + 1)}`);
+  return ranges.join(', ');
+}
+
 const wib = new Intl.DateTimeFormat('id-ID', {
   timeZone: 'Asia/Jakarta',
   day: '2-digit',

@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { isAddress } from 'viem';
 import { StbPairingScene } from '../Illustrations';
 import { PlacePicker, type SelectedPlace } from '../PlacePicker';
+import { SchedulePicker } from '../SchedulePicker';
 import { VenuePhotoUploader } from '../VenuePhotoUploader';
 import { api } from '../lib/api';
 import { errMsg } from '../lib/chain';
-import { CATEGORY_LABEL, countdown, fmtTime, hh, idr, toIdr } from '../lib/format';
+import { CATEGORY_LABEL, countdown, fmtTime, formatHourRanges, hh, idr, toIdr } from '../lib/format';
 import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useNow, Steps } from '../ui';
 
 interface HostDevice {
@@ -99,7 +100,7 @@ function HostListInner() {
           <>
             <div className="card y row between">
               <span><b>{d.devices.filter((x) => x.online).length}</b> STB online</span>
-              <a href="/host/earnings">Saldo bisa ditarik: <b className="mono">{idr(d.summary.availableIdr)}</b></a>
+              <a href="/host/earnings">Saldo bisa ditarik: <b className="num">{idr(d.summary.availableIdr)}</b></a>
             </div>
             <div className="grid">
               {d.devices.map((dev) => <DeviceCard key={dev.address} d={dev} reload={s.reload} />)}
@@ -113,26 +114,32 @@ function HostListInner() {
 
 function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
   const [edit, setEdit] = useState(false);
-  const prime = d.primeHours.map(hh).join(', ') || '-';
+  const prime = formatHourRanges(d.primeHours);
+  const primeRanges = prime === '-' ? [] : prime.split(', ');
+  const addr = d.formattedAddress || d.locationLabel || '-';
   return (
-    <div className="card stack">
-      <div className="row between">
+    <div className={`card device-card ${edit ? 'card-wide' : ''}`}>
+      <div className="device-head">
         <h3>{d.name}</h3>
         <Badge kind={d.status === 'ACTIVE' ? 'ok' : 'warn'}>{d.status}</Badge>
       </div>
-      <div className="muted">
-        {CATEGORY_LABEL[d.category]} · {d.formattedAddress || d.locationLabel || '-'}
-        {d.placeRating !== null && (
-          <>
-            {' '}· <span className="rating-pill">★ {d.placeRating.toFixed(1)}{d.placeUserRatingsTotal !== null ? ` (${d.placeUserRatingsTotal})` : ''}</span>
-          </>
-        )}
-        {d.googleMapsUri && (
-          <>
-            {' '}· <a href={d.googleMapsUri} target="_blank" rel="noreferrer">Google Maps ↗</a>
-          </>
-        )}
+
+      <div className="cell-stack">
+        <div className="venue-meta">
+          <Badge kind="info" plain>{CATEGORY_LABEL[d.category] ?? d.category}</Badge>
+          {d.placeRating !== null && (
+            <span className="rating-pill">
+              ★ {d.placeRating.toFixed(1)}
+              {d.placeUserRatingsTotal !== null ? ` (${d.placeUserRatingsTotal})` : ''}
+            </span>
+          )}
+          {d.googleMapsUri && (
+            <a href={d.googleMapsUri} target="_blank" rel="noreferrer">Google Maps ↗</a>
+          )}
+        </div>
+        <div className="addr-clamp" title={addr}>{addr}</div>
       </div>
+
       {d.placePhotoUrls.length > 0 && (
         <div className="host-photos">
           {d.placePhotoUrls.map((url, idx) => (
@@ -140,21 +147,54 @@ function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
           ))}
         </div>
       )}
+
       <div className="row">
         <Badge kind={d.online ? 'ok' : 'err'}>{d.online ? 'Online' : 'Offline'}</Badge>
         <Badge kind={d.hdmiConnected ? 'ok' : 'err'}>{d.hdmiConnected ? 'HDMI Aktif' : 'HDMI Putus'}</Badge>
         {d.anomalyFlag && <Badge kind="err">Lokasi Berubah</Badge>}
         {!d.registeredOnchain && <Badge kind="warn">Menunggu Aktif</Badge>}
       </div>
-      <div className="meta-list">
+
+      <div className="kv-grid">
+        <div className="kv-item">
+          <span className="kv-label">Jam Buka</span>
+          <span className="kv-val"><span className="nowrap">{hh(d.openHour)} - {hh(d.closeHour)}</span></span>
+        </div>
+        <div className="kv-item">
+          <span className="kv-label">Prime Time</span>
+          <span className="kv-val">
+            {primeRanges.length > 0
+              ? primeRanges.map((r, i) => (
+                  <span key={r} className="nowrap">{r}{i < primeRanges.length - 1 ? ',' : ''}</span>
+                ))
+              : '-'}
+          </span>
+        </div>
+        <div className="kv-item">
+          <span className="kv-label">Tarif Reguler</span>
+          <span className="kv-val"><span className="nowrap">{idr(d.regularPrice)}</span><span className="cell-sub">/ tayang</span></span>
+        </div>
+        <div className="kv-item">
+          <span className="kv-label">Tarif Prime</span>
+          <span className="kv-val"><span className="nowrap">{idr(d.primePrice)}</span><span className="cell-sub">/ tayang</span></span>
+        </div>
+        <div className="kv-item">
+          <span className="kv-label">Kuota</span>
+          <span className="kv-val">{d.maxSlotsPerHour} slot / jam</span>
+        </div>
+        <div className="kv-item">
+          <span className="kv-label">Terakhir Aktif</span>
+          <span className="kv-val">{fmtTime(d.lastHeartbeatAt)}</span>
+        </div>
+      </div>
+
+      <div className="device-tech">
         <span>ID <Hash v={d.address} /></span>
         <span>TV: {d.edidLabel ?? '-'}</span>
         <span>WiFi: {d.wifiSsid ?? '-'}</span>
-        <span>Aktif: {fmtTime(d.lastHeartbeatAt)}</span>
       </div>
-      <div>Jam buka <b className="mono">{hh(d.openHour)} - {hh(d.closeHour % 24)}</b> · Prime <span className="mono">{prime}</span></div>
-      <div className="mono">Reguler {idr(d.regularPrice)} · Prime {idr(d.primePrice)} · Maks {d.maxSlotsPerHour} slot/jam</div>
-      <div className="row">
+
+      <div className="card-actions">
         {d.registeredOnchain && (
           <ActionButton
             className={d.status === 'ACTIVE' ? 'red sm' : 'green sm'}
@@ -163,20 +203,22 @@ function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
             onDone={reload}
           />
         )}
-        <button type="button" className="btn sm white" onClick={() => setEdit(!edit)}>Edit Profil & Tarif</button>
+        <button type="button" className="btn sm white" aria-expanded={edit} onClick={() => setEdit(!edit)}>
+          {edit ? 'Tutup Editor' : 'Edit Profil & Tarif'}
+        </button>
       </div>
-      {edit && <EditDevice d={d} onDone={() => { setEdit(false); reload(); }} />}
+      {edit && <EditDevice d={d} onCancel={() => setEdit(false)} onDone={() => { setEdit(false); reload(); }} />}
     </div>
   );
 }
 
-function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
+function EditDevice({ d, onCancel, onDone }: { d: HostDevice; onCancel: () => void; onDone: () => void }) {
   const [f, setF] = useState({
     name: d.name,
     locationLabel: d.locationLabel,
     openHour: d.openHour,
     closeHour: d.closeHour,
-    primeHours: d.primeHours.join(','),
+    primeHours: d.primeHours,
     regular: d.regularPrice,
     prime: d.primePrice,
     maxSlotsPerHour: d.maxSlotsPerHour,
@@ -200,8 +242,14 @@ function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
   const nextPlaceId = place?.googlePlaceId ?? null;
   const placeChanged = nextPlaceId !== (d.googlePlaceId ?? null);
 
+  const regIdr = toIdr(f.regular);
+  const primeIdr = toIdr(f.prime);
+  const nameErr = f.name.trim().length < 3 ? 'Nama tempat usaha minimal 3 karakter.' : '';
+  const priceErr = regIdr <= 0n ? 'Tarif reguler harus lebih dari Rp 0.' : primeIdr < regIdr ? 'Tarif prime harus lebih besar atau sama dengan tarif reguler.' : '';
+  const formValid = !nameErr && !priceErr && f.closeHour > f.openHour;
+
   return (
-    <div className="card b stack">
+    <div className="card y stack">
       <PlacePicker
         id={`ep-gmaps-${d.address}`}
         value={place}
@@ -228,38 +276,49 @@ function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
         <div className="field"><label htmlFor={`en-${d.address}`}>Nama Tempat</label><input id={`en-${d.address}`} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
         <div className="field"><label htmlFor={`el-${d.address}`}>Kecamatan & Kota</label><input id={`el-${d.address}`} value={f.locationLabel} onChange={(e) => setF({ ...f, locationLabel: e.target.value })} /></div>
       </div>
-      <div className="form-row">
-        <div className="field"><label htmlFor="eo">Buka</label><input id="eo" type="number" min={0} max={23} value={f.openHour} onChange={(e) => setF({ ...f, openHour: +e.target.value })} /></div>
-        <div className="field"><label htmlFor="ec">Tutup</label><input id="ec" type="number" min={1} max={24} value={f.closeHour} onChange={(e) => setF({ ...f, closeHour: +e.target.value })} /></div>
-        <div className="field"><label htmlFor="em">Maks slot/jam</label><input id="em" type="number" min={1} max={12} value={f.maxSlotsPerHour} onChange={(e) => setF({ ...f, maxSlotsPerHour: +e.target.value })} /></div>
-      </div>
-      <div className="field"><label htmlFor="ep">Jam Prime (pisah koma)</label><input id="ep" value={f.primeHours} onChange={(e) => setF({ ...f, primeHours: e.target.value })} /></div>
-      <div className="form-row">
-        <div className="field"><label htmlFor="er">Tarif reguler (Rp)</label><input id="er" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
-        <div className="field"><label htmlFor="epr">Tarif prime (Rp)</label><input id="epr" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
-      </div>
-      <ActionButton
-        label="Simpan"
-        disabled={f.name.trim().length < 1 || f.closeHour <= f.openHour}
-        run={() =>
-          api(`/devices/${d.address}`, {
-            method: 'PATCH',
-            body: {
-              name: f.name.trim(),
-              locationLabel: f.locationLabel.trim(),
-              openHour: f.openHour,
-              closeHour: f.closeHour,
-              maxSlotsPerHour: f.maxSlotsPerHour,
-              primeHours: f.primeHours.split(',').map((x) => x.trim()).filter(Boolean).map(Number),
-              regularPrice: toIdr(f.regular).toString(),
-              primePrice: toIdr(f.prime).toString(),
-              ...(placeChanged ? { googlePlaceId: nextPlaceId, ...(place?.sessionToken ? { placeSessionToken: place.sessionToken } : {}) } : {}),
-              ...(photosDirty ? { venuePhotoUrls: photos } : {}),
-            },
-          })
-        }
-        onDone={onDone}
+      <SchedulePicker
+        idPrefix={`edit-${d.address}`}
+        value={{ openHour: f.openHour, closeHour: f.closeHour, primeHours: f.primeHours, maxSlotsPerHour: f.maxSlotsPerHour }}
+        onChange={(s) => setF({ ...f, ...s })}
       />
+      <div className="form-row">
+        <div className="field">
+          <label htmlFor={`er-${d.address}`}>Tarif reguler / tayang (Rp)</label>
+          <input id={`er-${d.address}`} className="num" inputMode="numeric" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} />
+          <span className="help num">= {idr(regIdr)} / tayang</span>
+        </div>
+        <div className="field">
+          <label htmlFor={`epr-${d.address}`}>Tarif prime / tayang (Rp)</label>
+          <input id={`epr-${d.address}`} className="num" inputMode="numeric" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} />
+          <span className="help num">= {idr(primeIdr)} / tayang</span>
+        </div>
+      </div>
+      {(nameErr || priceErr) && <div className="alert" role="alert">{nameErr || priceErr}</div>}
+      <div className="row">
+        <ActionButton
+          label="Simpan Perubahan"
+          disabled={!formValid}
+          run={() =>
+            api(`/devices/${d.address}`, {
+              method: 'PATCH',
+              body: {
+                name: f.name.trim(),
+                locationLabel: f.locationLabel.trim(),
+                openHour: f.openHour,
+                closeHour: f.closeHour,
+                maxSlotsPerHour: f.maxSlotsPerHour,
+                primeHours: f.primeHours,
+                regularPrice: regIdr.toString(),
+                primePrice: primeIdr.toString(),
+                ...(placeChanged ? { googlePlaceId: nextPlaceId, ...(place?.sessionToken ? { placeSessionToken: place.sessionToken } : {}) } : {}),
+                ...(photosDirty ? { venuePhotoUrls: photos } : {}),
+              },
+            })
+          }
+          onDone={onDone}
+        />
+        <button type="button" className="btn white" onClick={onCancel}>Batal</button>
+      </div>
     </div>
   );
 }
@@ -327,6 +386,17 @@ function PairWizard() {
 
   const codeOk = /^[A-Z0-9]{6}$/.test(code);
   const devOk = isAddress(device, { strict: false });
+  const regIdr = toIdr(f.regular);
+  const primeIdr = toIdr(f.prime);
+  const step2Err =
+    f.name.trim().length < 3
+      ? 'Nama tempat usaha minimal 3 karakter.'
+      : regIdr <= 0n
+        ? 'Tarif reguler harus lebih dari Rp 0.'
+        : primeIdr < regIdr
+          ? 'Tarif prime harus lebih besar atau sama dengan tarif reguler.'
+          : '';
+  const step2Ok = !step2Err && f.closeHour > f.openHour;
 
   return (
     <div className="stack">
@@ -334,28 +404,37 @@ function PairWizard() {
       <Steps step={status?.registered ? 4 : step} labels={['Scan QR STB', 'Profil Tempat Usaha', 'Hubungkan STB']} />
 
       {step === 1 && (
-        <div className="card">
+        <div className="card stack">
           <div className="pair-hero">
             <StbPairingScene />
             <p className="muted">Scan QR di layar TV lalu tempel hasilnya di sini, atau isi kode dan ID STB secara manual.</p>
           </div>
           <div className="field">
             <label htmlFor="qr">Hasil scan QR</label>
-            <input id="qr" className="mono" value={qr} placeholder="Tempel teks atau tautan QR di sini" onChange={(e) => {
+            <input id="qr" className="mono" autoComplete="off" spellCheck={false} value={qr} placeholder="Tempel teks atau tautan QR di sini" onChange={(e) => {
               setQr(e.target.value);
               const p = parseQr(e.target.value);
               if (p) { setDevice(p.device); setCode(p.code.toUpperCase()); }
             }} />
           </div>
-          <div className="field"><label htmlFor="code">Kode pairing (6 karakter)</label><input id="code" className="mono" value={code} maxLength={6} onChange={(e) => setCode(e.target.value.toUpperCase())} /></div>
-          <div className="field"><label htmlFor="dev">ID STB (di layar TV)</label><input id="dev" className="mono" value={device} onChange={(e) => setDevice(e.target.value.trim())} /></div>
-          {!devOk && device && <div className="alert">ID STB tidak valid.</div>}
-          <button type="button" className="btn" disabled={!devOk || !codeOk} onClick={() => setStep(2)}>Lanjut</button>
+          <div className="form-row">
+            <div className="field">
+              <label htmlFor="code">Kode pairing (6 karakter)</label>
+              <input id="code" className="mono" autoComplete="off" spellCheck={false} placeholder="contoh: A1B2C3" value={code} maxLength={6} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+            </div>
+            <div className="field wide">
+              <label htmlFor="dev">ID STB (di layar TV)</label>
+              <input id="dev" className="mono" autoComplete="off" spellCheck={false} placeholder="contoh: 0x1234...abcd" value={device} onChange={(e) => setDevice(e.target.value.trim())} />
+            </div>
+          </div>
+          {code && !codeOk && <div className="alert" role="alert">Kode pairing harus 6 karakter huruf atau angka.</div>}
+          {!devOk && device && <div className="alert" role="alert">ID STB tidak valid.</div>}
+          <div><button type="button" className="btn" disabled={!devOk || !codeOk} onClick={() => setStep(2)}>Lanjut</button></div>
         </div>
       )}
 
       {step === 2 && (
-        <div className="card">
+        <div className="card stack">
           <PlacePicker
             value={place}
             onChange={(p) => {
@@ -369,9 +448,12 @@ function PairWizard() {
               }
             }}
           />
-          <div className="field"><label htmlFor="n">Nama Tempat Usaha</label><input id="n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+          <div className="field">
+            <label htmlFor="n">Nama Tempat Usaha</label>
+            <input id="n" placeholder="contoh: Kopi Kenangan Tebet" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          </div>
           <VenuePhotoUploader id="pair-photos" photos={photos} onChange={setPhotos} />
-          <div className="form-row field">
+          <div className="form-row">
             <div className="field"><label htmlFor="cat">Kategori</label>
               <select id="cat" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
                 {Object.entries(CATEGORY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -385,39 +467,35 @@ function PairWizard() {
               </select>
             </div>
           </div>
-          <div className="field"><label htmlFor="loc">Lokasi / Kecamatan & Kota</label><input id="loc" value={f.locationLabel} onChange={(e) => setF({ ...f, locationLabel: e.target.value })} /></div>
-          <div className="form-row field">
-            <div className="field"><label htmlFor="oh">Jam Buka</label><input id="oh" type="number" min={0} max={23} value={f.openHour} onChange={(e) => setF({ ...f, openHour: +e.target.value })} /></div>
-            <div className="field"><label htmlFor="ch">Jam Tutup</label><input id="ch" type="number" min={1} max={24} value={f.closeHour} onChange={(e) => setF({ ...f, closeHour: +e.target.value })} /></div>
-            <div className="field"><label htmlFor="ms">Maks Slot/Jam</label><input id="ms" type="number" min={1} max={12} value={f.maxSlotsPerHour} onChange={(e) => setF({ ...f, maxSlotsPerHour: +e.target.value })} /></div>
-          </div>
           <div className="field">
-            <label>Jam Prime Time</label>
-            <div className="hours">
-              {Array.from({ length: 24 }, (_, h) => h)
-                .filter((h) => h >= f.openHour && h < f.closeHour)
-                .map((h) => {
-                  const on = f.primeHours.includes(h);
-                  return (
-                    <button key={h} type="button" className={`hour ${on ? 'sel' : ''}`} aria-pressed={on}
-                      onClick={() => setF({ ...f, primeHours: on ? f.primeHours.filter((x) => x !== h) : [...f.primeHours, h].sort((a, b) => a - b) })}>
-                      <b>{hh(h)}</b>{on ? 'Prime' : 'Reguler'}
-                    </button>
-                  );
-                })}
+            <label htmlFor="loc">Lokasi / Kecamatan & Kota</label>
+            <input id="loc" placeholder="contoh: Tebet, Jakarta Selatan" value={f.locationLabel} onChange={(e) => setF({ ...f, locationLabel: e.target.value })} />
+          </div>
+          <SchedulePicker
+            idPrefix="pair"
+            value={{ openHour: f.openHour, closeHour: f.closeHour, primeHours: f.primeHours, maxSlotsPerHour: f.maxSlotsPerHour }}
+            onChange={(s) => setF({ ...f, ...s })}
+          />
+          <div className="form-row">
+            <div className="field">
+              <label htmlFor="rp">Tarif reguler / tayang (Rp)</label>
+              <input id="rp" className="num" inputMode="numeric" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} />
+              <span className="help num">= {idr(regIdr)} / tayang</span>
+            </div>
+            <div className="field">
+              <label htmlFor="pp">Tarif prime / tayang (Rp)</label>
+              <input id="pp" className="num" inputMode="numeric" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} />
+              <span className="help num">= {idr(primeIdr)} / tayang</span>
             </div>
           </div>
-          <div className="form-row field">
-            <div className="field"><label htmlFor="rp">Tarif reguler / tayang (Rp)</label><input id="rp" value={f.regular} onChange={(e) => setF({ ...f, regular: e.target.value })} /></div>
-            <div className="field"><label htmlFor="pp">Tarif prime / tayang (Rp)</label><input id="pp" value={f.prime} onChange={(e) => setF({ ...f, prime: e.target.value })} /></div>
-          </div>
-          {err && <div className="alert">{err}</div>}
+          {step2Err && f.name.length > 0 && <div className="alert" role="alert">{step2Err}</div>}
+          {err && <div className="alert" role="alert">{err}</div>}
           <div className="row">
             <button type="button" className="btn white" onClick={() => setStep(1)}>Kembali</button>
             <button
               type="button"
               className="btn"
-              disabled={f.name.trim().length < 3 || f.closeHour <= f.openHour}
+              disabled={!step2Ok}
               onClick={async () => {
                 setErr('');
                 try {
@@ -430,8 +508,8 @@ function PairWizard() {
                       openHour: f.openHour,
                       closeHour: f.closeHour,
                       primeHours: f.primeHours.filter((h) => h >= f.openHour && h < f.closeHour),
-                      regularPrice: toIdr(f.regular).toString(),
-                      primePrice: toIdr(f.prime).toString(),
+                      regularPrice: regIdr.toString(),
+                      primePrice: primeIdr.toString(),
                       timezone: f.timezone,
                       maxSlotsPerHour: f.maxSlotsPerHour,
                       ...(place ? { googlePlaceId: place.googlePlaceId, ...(place.sessionToken ? { placeSessionToken: place.sessionToken } : {}) } : {}),
@@ -469,7 +547,7 @@ function PairWizard() {
                   <tr><th>ID STB</th><td className="mono">{device}</td></tr>
                   <tr><th>Identitas TV</th><td><Hash v={status.edidHash} /></td></tr>
                   <tr><th>Identitas WiFi</th><td><Hash v={status.wifiBssidHash} /></td></tr>
-                  <tr><th>Jam Buka</th><td className="mono">{hh(f.openHour)} - {hh(f.closeHour % 24)}</td></tr>
+                  <tr><th>Jam Buka</th><td className="num nowrap">{hh(f.openHour)} - {hh(f.closeHour)}</td></tr>
                 </tbody></table></div>
               )}
               {!polling && <button type="button" className="btn" onClick={() => setPollStart(Date.now())}>Cek Lagi</button>}
@@ -502,36 +580,36 @@ function Earnings() {
         {(d) => (
           <>
             <div className="grid">
-              <div className="card g">
+              <div className="card">
                 <div className="muted">Saldo Bisa Ditarik</div>
-                <div className="big mono">{idr(d.summary.availableIdr)}</div>
+                <div className="big">{idr(d.summary.availableIdr)}</div>
               </div>
-              <div className="card y">
+              <div className="card">
                 <div className="muted">Masa Tunggu</div>
-                <div className="big mono">{idr(d.summary.pendingIdr)}</div>
-                <p className="muted">Masuk saldo setelah verifikasi selesai.</p>
+                <div className="big">{idr(d.summary.pendingIdr)}</div>
+                <span className="stat-sub">Masuk saldo setelah verifikasi selesai.</span>
               </div>
-              <div className="card b">
+              <div className="card">
                 <div className="muted">Total Pendapatan</div>
-                <div className="big mono">{idr(d.summary.totalEarnedIdr)}</div>
-                <span className="stat-sub mono">Sudah ditarik: {idr(d.summary.withdrawnIdr)}</span>
+                <div className="big">{idr(d.summary.totalEarnedIdr)}</div>
+                <span className="stat-sub num">Sudah ditarik: {idr(d.summary.withdrawnIdr)}</span>
               </div>
             </div>
 
             <WithdrawForm available={BigInt(d.summary.availableIdr)} onDone={s.reload} />
 
             {d.withdrawals.length > 0 && (
-              <div className="card scroll">
+              <div className="card stack">
                 <h3>Riwayat Penarikan</h3>
-                <table>
+                <div className="scroll"><table>
                   <thead><tr><th>Tanggal</th><th>Nominal</th><th>Rekening</th><th>Status</th></tr></thead>
                   <tbody>{d.withdrawals.map((w) => (
                     <tr key={w.id}>
-                      <td>{fmtTime(w.createdAt)}</td><td className="mono">{idr(w.amountIdr)}</td>
+                      <td>{fmtTime(w.createdAt)}</td><td className="num nowrap">{idr(w.amountIdr)}</td>
                       <td>{w.bankName} · <span className="mono">{w.accountNumber}</span> · {w.accountHolder}</td>
                       <td><Badge kind={W_STATUS[w.status][1]}>{W_STATUS[w.status][0]}</Badge>{w.note && <div className="muted">{w.note}</div>}</td>
                     </tr>))}</tbody>
-                </table>
+                </table></div>
               </div>
             )}
 
@@ -543,7 +621,7 @@ function Earnings() {
                   const unlocked = !p.disputed && !p.slashed && now >= Date.parse(p.unlockAt);
                   return (
                     <tr key={p.payoutIdOnchain}>
-                      <td className="mono">#{p.campaignId}</td><td>{p.venueName}</td><td className="mono">{p.plays}</td><td className="mono">{idr(p.amountIdr)}</td>
+                      <td className="mono">#{p.campaignId}</td><td>{p.venueName}</td><td className="num">{p.plays}</td><td className="num nowrap">{idr(p.amountIdr)}</td>
                       <td>{p.slashed ? <Badge kind="err">Dibatalkan</Badge> : p.disputed ? <Badge kind="err">Dalam Sengketa</Badge> : unlocked ? <Badge kind="ok">Masuk Saldo</Badge> : <Badge kind="warn">Tunggu {countdown(Date.parse(p.unlockAt) - now)}</Badge>}</td>
                       <td><Tx hash={p.txHash} /></td>
                     </tr>
@@ -561,19 +639,34 @@ function Earnings() {
 function WithdrawForm({ available, onDone }: { available: bigint; onDone: () => void }) {
   const [f, setF] = useState({ amount: '', bankName: '', accountNumber: '', accountHolder: '' });
   const amount = toIdr(f.amount);
-  const ok = amount >= 10_000n && amount <= available && f.bankName.trim() && /^[0-9]{5,20}$/.test(f.accountNumber) && f.accountHolder.trim();
+  const accOk = /^[0-9]{5,20}$/.test(f.accountNumber);
+  const ok = amount >= 10_000n && amount <= available && f.bankName.trim().length > 0 && accOk && f.accountHolder.trim().length > 0;
+  const amountErr =
+    f.amount.trim() === ''
+      ? ''
+      : amount < 10_000n
+        ? 'Nominal penarikan minimal Rp 10.000.'
+        : amount > available
+          ? `Nominal melebihi saldo tersedia (${idr(available)}).`
+          : '';
+  const accErr = f.accountNumber && !accOk ? 'Nomor rekening harus 5-20 digit angka.' : '';
   return (
     <div className="card stack">
       <h3>Tarik Saldo ke Rekening</h3>
-      <div className="form-row">
-        <div className="field"><label htmlFor="wa">Nominal (Rp, min 10.000)</label><input id="wa" className="mono" inputMode="numeric" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></div>
-        <button type="button" className="btn sm white" disabled={available < 10_000n} onClick={() => setF({ ...f, amount: available.toString() })}>Semua</button>
+      <div className="field">
+        <label htmlFor="wa">Nominal (Rp, min 10.000)</label>
+        <div className="input-action">
+          <input id="wa" className="num" inputMode="numeric" placeholder="contoh: 50000" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+          <button type="button" className="btn white" disabled={available < 10_000n} onClick={() => setF({ ...f, amount: available.toString() })}>Tarik Semua</button>
+        </div>
+        <span className="help num">Saldo tersedia: {idr(available)}{amount > 0n ? ` · Diajukan: ${idr(amount)}` : ''}</span>
       </div>
       <div className="form-row">
-        <div className="field"><label htmlFor="wb">Bank / E-wallet</label><input id="wb" value={f.bankName} placeholder="BCA" onChange={(e) => setF({ ...f, bankName: e.target.value })} /></div>
-        <div className="field"><label htmlFor="wn">Nomor Rekening</label><input id="wn" className="mono" inputMode="numeric" value={f.accountNumber} onChange={(e) => setF({ ...f, accountNumber: e.target.value.trim() })} /></div>
-        <div className="field"><label htmlFor="wh">Nama Pemilik</label><input id="wh" value={f.accountHolder} onChange={(e) => setF({ ...f, accountHolder: e.target.value })} /></div>
+        <div className="field"><label htmlFor="wb">Bank / E-wallet</label><input id="wb" value={f.bankName} placeholder="contoh: BCA / GoPay" onChange={(e) => setF({ ...f, bankName: e.target.value })} /></div>
+        <div className="field"><label htmlFor="wn">Nomor Rekening</label><input id="wn" className="num" inputMode="numeric" placeholder="5-20 digit angka" value={f.accountNumber} onChange={(e) => setF({ ...f, accountNumber: e.target.value.replace(/[^0-9]/g, '') })} /></div>
+        <div className="field"><label htmlFor="wh">Nama Pemilik</label><input id="wh" placeholder="Sesuai buku rekening" value={f.accountHolder} onChange={(e) => setF({ ...f, accountHolder: e.target.value })} /></div>
       </div>
+      {(amountErr || accErr) && <div className="alert" role="alert">{amountErr || accErr}</div>}
       <ActionButton
         className="black"
         label={`Ajukan Penarikan ${amount > 0n ? idr(amount) : ''}`}
@@ -581,7 +674,7 @@ function WithdrawForm({ available, onDone }: { available: bigint; onDone: () => 
         run={() => api('/withdrawals', { body: { amountIdr: amount.toString(), bankName: f.bankName.trim(), accountNumber: f.accountNumber, accountHolder: f.accountHolder.trim() } })}
         onDone={() => { setF({ ...f, amount: '' }); onDone(); }}
       />
-      <span className="muted">Proses transfer maks. 1x24 jam kerja.</span>
+      <span className="help">Proses transfer maks. 1x24 jam kerja.</span>
     </div>
   );
 }
