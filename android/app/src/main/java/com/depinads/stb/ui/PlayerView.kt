@@ -1020,7 +1020,7 @@ class PlayerView(
                 closedOverlay.visibility = View.GONE
 
                 showEntertainmentMode()
-                val entertainmentMs = if (prefs.demoMode) 5_000L else 20_000L
+                val entertainmentMs = if (prefs.demoMode) 10_000L else 20_000L
                 delay(entertainmentMs)
 
                 val hwBeforeAd = hardwareMonitor.state.value
