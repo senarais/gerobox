@@ -166,6 +166,10 @@ class MainActivity : AppCompatActivity() {
         pairingView?.release()
         pairingView = null
         screenCapturer.release()
+        // Overlay mode skips these in onStop; without this a recreated activity runs a second upload loop (duplicate logs)
+        heartbeatManager.stop()
+        logQueue.stop()
+        hardwareMonitor.stop()
         activityScope.cancel()
         super.onDestroy()
     }

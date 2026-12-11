@@ -2,17 +2,21 @@ package com.depinads.stb.ui
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.depinads.stb.R
 import com.depinads.stb.core.AppPrefs
 import com.depinads.stb.crypto.Eip712Signer
@@ -38,7 +42,7 @@ import java.security.SecureRandom
 
 /**
  * Page 3: Device Pairing (2-Step Anti Front-Running QR Flow).
- * TV: Floating navbar + Dark STB Hardware QR Chassis + Warung Hangat step cards (100% D-Pad navigable).
+ * TV: Floating navbar + dark STB chassis (QR + code) beside a plain numbered step list, status line and actions (D-Pad navigable).
  * Phone: Dark STB Hardware QR Hero + status card + 3 step cards.
  */
 class PairingView(
@@ -98,7 +102,7 @@ class PairingView(
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Left Column: Dark STB Hardware QR Chassis
+        // Left: dark STB chassis holding only what gets scanned or typed (QR + code)
         val leftCol = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -109,183 +113,139 @@ class PairingView(
                 strokeDp = 2f,
                 context = context,
             )
-            setPadding(dp(22), dp(18), dp(22), dp(20))
+            setPadding(dp(24), dp(18), dp(24), dp(24))
         }
-
         val bar = createStbHardwareBar(context, "PAIRING", TvColors.HIGHLIGHT)
         ledBar = bar
         leftCol.addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        val qrSizePx = dp(210)
-        val qrFrame = LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            background = createPanelBg(
-                fillColor = Color.WHITE,
-                strokeColor = Color.WHITE,
-                radiusDp = 14,
-                strokeDp = 0f,
-                context = context,
-            )
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-        }
+        val qrSizePx = dp(168)
         val qrImage = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             setImageBitmap(generateQrBitmap(qrPayload(), qrSizePx))
+            background = rounded(Color.WHITE, 14)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             contentDescription = "QR pendaftaran box"
         }
-        qrFrame.addView(qrImage, LayoutParams(qrSizePx, qrSizePx))
         leftCol.addView(
-            qrFrame,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(16)
-            },
+            qrImage,
+            LayoutParams(qrSizePx + dp(20), qrSizePx + dp(20)).apply { topMargin = dp(18) },
         )
-
-        val codeLabel = TextView(context).apply {
-            text = "KODE PAIRING"
+        leftCol.addView(TextView(context).apply {
+            text = "Kode pairing"
             setTextColor(TvColors.TV_TEXT_MUTED)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Brand.semibold
-            letterSpacing = 0.08f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Brand.body
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, dp(6))
+        })
+        // Code + copy on one row keeps the chassis short enough for 720p TVs
+        val codeRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        leftCol.addView(codeLabel)
-
-        val codePill = TextView(context).apply {
+        codeRow.addView(TextView(context).apply {
             text = pairingCode
             setTextColor(TvColors.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.18f
+            letterSpacing = 0.16f
             gravity = Gravity.CENTER
             background = rounded(TvColors.HIGHLIGHT, 10)
-            setPadding(dp(18), dp(4), dp(14), dp(4))
-        }
-        leftCol.addView(codePill, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-
-        val addrText = TextView(context).apply {
+            setPadding(dp(18), dp(2), dp(14), dp(2))
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) })
+        codeRow.addView(createTvButton(context, "Salin", darkSurface = true) { copyQrPayload() })
+        leftCol.addView(codeRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        leftCol.addView(TextView(context).apply {
             text = "ID Box ${shortAddress(deviceAddress)}"
             setTextColor(TvColors.TV_TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, 0)
-        }
-        leftCol.addView(addrText)
+        })
 
         split.addView(
             leftCol,
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 0.42f).apply { marginEnd = dp(24) },
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 0.4f).apply { marginEnd = dp(40) },
         )
 
-        // Right Column: Warung Hangat Onboarding Panel
+        // Right: title, plain numbered steps, quiet status line, actions
         val rightCol = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-
-        val eyebrow = TextView(context).apply {
-            text = "PASANG STB"
-            setTextColor(TvColors.ACCENT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Brand.bold
-            letterSpacing = 0.06f
-        }
-        rightCol.addView(eyebrow)
-
-        val title = TextView(context).apply {
-            text = "Daftarkan layar ke akun Host"
+        rightCol.addView(TextView(context).apply {
+            text = "Daftarkan box ke akun Host"
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
             typeface = Brand.display
             letterSpacing = -0.02f
-            setPadding(0, dp(4), 0, dp(12))
-        }
-        rightCol.addView(title)
+        })
+        rightCol.addView(TextView(context).apply {
+            text = "Butuh kurang dari satu menit."
+            setTextColor(TvColors.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Brand.body
+            setPadding(0, dp(4), 0, 0)
+        })
 
         listOf(
-            "Buka Dashboard Host" to "Masuk dengan akun Google di HP pemilik usaha.",
-            "Pilih Pasang Box & Scan QR" to "Scan QR di samping, lalu isi lokasi dan jam buka.",
+            "Buka Dashboard Host" to "Masuk dengan akun Google pemilik usaha.",
+            "Pilih Pasang STB" to "Scan QR, atau tempel data QR dan isi lokasi serta jam buka.",
             "Biarkan box menyala" to "Pendaftaran selesai otomatis dalam beberapa detik.",
         ).forEachIndexed { idx, (stepTitle, stepDetail) ->
             rightCol.addView(
-                createStepCard(idx + 1, stepTitle, stepDetail, badgeSizeDp = 32),
-                tvRowParams(topMarginPx = if (idx == 0) 0 else dp(8)),
+                createStepCard(idx + 1, stepTitle, stepDetail, badgeSizeDp = 28),
+                tvRowParams(topMarginPx = if (idx == 0) dp(22) else dp(16)),
             )
         }
 
-        val statusCard = LinearLayout(context).apply {
+        rightCol.addView(
+            View(context).apply { setBackgroundColor(TvColors.BORDER) },
+            LayoutParams(LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(22) },
+        )
+        val statusRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = createPanelBg(
-                fillColor = TvColors.BG_SURFACE,
-                strokeColor = TvColors.BORDER,
-                radiusDp = 12,
-                strokeDp = 1f,
-                context = context,
-            )
         }
-        val accentStrip = View(context).apply {
+        statusRow.addView(View(context).apply {
             background = GradientDrawable().apply {
-                setColor(TvColors.ACCENT)
-                val r = dp(12).toFloat()
-                cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+                shape = GradientDrawable.OVAL
+                setColor(TvColors.HIGHLIGHT)
             }
-        }
-        statusCard.addView(accentStrip, LayoutParams(dp(4), LayoutParams.MATCH_PARENT))
-
-        val statusBody = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
+        }, LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(10) })
         statusText.apply {
             text = "Menunggu scan dari Host..."
             setTextColor(TvColors.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Brand.bold
+            typeface = Brand.semibold
         }
+        statusRow.addView(statusText)
+        rightCol.addView(statusRow, tvRowParams(topMarginPx = dp(16)))
         hwInfoText.apply {
-            text = "HDMI: Memeriksa...  |  WiFi: Memeriksa..."
+            text = "HDMI: Memeriksa...  ·  WiFi: Memeriksa..."
             setTextColor(TvColors.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Brand.body
-            setPadding(0, dp(2), 0, 0)
+            setPadding(dp(20), dp(4), 0, 0)
         }
-        statusBody.addView(statusText)
-        statusBody.addView(hwInfoText)
-        statusCard.addView(statusBody, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        rightCol.addView(statusCard, tvRowParams(topMarginPx = dp(12)))
+        rightCol.addView(hwInfoText)
 
         val btnRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.START
         }
-        val btnDemoSkip = createTvButton(
-            context = context,
-            label = "Masuk Mode Demo",
-            primary = true,
-            onClick = {
-                prefs.demoMode = true
-                onDemoSkip()
-            },
-        )
-        val btnTech = createTvButton(
-            context = context,
-            label = "Menu Bantuan",
-            primary = false,
-            onClick = onOpenDiagnostics,
-        )
-        btnRow.addView(
-            btnDemoSkip,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(12)
-            },
-        )
-        btnRow.addView(btnTech, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        rightCol.addView(btnRow, tvRowParams(topMarginPx = dp(14)))
+        val btnDemoSkip = createTvButton(context, "Masuk Mode Demo", primary = true) {
+            prefs.demoMode = true
+            onDemoSkip()
+        }
+        val btnParams = { LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) } }
+        btnRow.addView(btnDemoSkip, btnParams())
+        btnRow.addView(createTvButton(context, "Menu Bantuan", onClick = onOpenDiagnostics), btnParams())
+        rightCol.addView(btnRow, tvRowParams(topMarginPx = dp(22)))
 
-        split.addView(rightCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 0.58f))
+        split.addView(rightCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 0.6f))
         addView(split, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         post { btnDemoSkip.requestFocus() }
@@ -353,6 +313,7 @@ class PairingView(
             },
             wrap(8),
         )
+        hero.addView(createTvButton(context, "Salin Data QR", darkSurface = true) { copyQrPayload() }, wrap(12))
         addView(hero, row(0))
 
         val statusCard = LinearLayout(context).apply {
@@ -418,25 +379,18 @@ class PairingView(
     ): LinearLayout {
         val card = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = createPanelBg(
-                fillColor = TvColors.BG_SURFACE,
-                strokeColor = TvColors.BORDER,
-                radiusDp = 12,
-                strokeDp = 1f,
-                context = context,
-            )
-            setPadding(dp(12), dp(10), dp(14), dp(10))
+            gravity = Gravity.TOP
         }
         val numBadge = TextView(context).apply {
             text = stepNumber.toString()
-            setTextColor(TvColors.ON_ACCENT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(TvColors.ACCENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Brand.bold
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(TvColors.ACCENT)
+                setColor(TvColors.BG_SURFACE)
+                setStroke(dp(2), TvColors.ACCENT)
             }
         }
         card.addView(numBadge, LayoutParams(dp(badgeSizeDp), dp(badgeSizeDp)))
@@ -446,6 +400,15 @@ class PairingView(
         col.addView(context.text(detail, 13f, TvColors.TEXT_SECONDARY, Brand.body))
         card.addView(col, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
         return card
+    }
+
+    /** Demo helper: copy the QR JSON so it can be pasted into the web pairing form without a phone (scrcpy syncs clipboard; also logged for adb logcat). */
+    private fun copyQrPayload() {
+        val payload = qrPayload()
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Data QR Pairing", payload))
+        Log.i("PairingView", "QR payload: $payload")
+        Toast.makeText(context, "Data QR disalin. Tempel di form Pasang STB.", Toast.LENGTH_SHORT).show()
     }
 
     private fun qrPayload(): String = JSONObject().apply {
@@ -559,7 +522,7 @@ class PairingView(
             "Offline"
         }
         // Phones have no HDMI port, so only the connection matters to the person reading this
-        hwInfoText.text = if (context.hasTouchscreen()) "Internet: $wifiStr" else "HDMI: $hdmiStr  |  WiFi: $wifiStr"
+        hwInfoText.text = if (context.hasTouchscreen()) "Internet: $wifiStr" else "HDMI: $hdmiStr  ·  WiFi: $wifiStr"
         topNetBadge?.setBadge(
             text = if (hw.isOnline) "Online" else "Offline",
             dotColor = if (hw.isOnline) TvColors.STATUS_OK else TvColors.HIGHLIGHT,
