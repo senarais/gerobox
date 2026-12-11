@@ -227,6 +227,16 @@ export async function processLogs(body: unknown) {
   }
 
   for (const { payload: p, signature } of items) {
+    // Same signed log sent again (STB retry / double upload): answer with the stored result instead of
+    // recording a REJECTED replay. Identical signature = identical payload, so nothing is counted twice.
+    const prior = must(
+      await db().from('play_logs').select('status, reject_reason').eq('signature', signature).order('id').limit(1),
+    )[0];
+    if (prior) {
+      results.push({ seq: Number(p.seq), status: prior.status === 'VALID' ? 'VALID' : 'REJECTED', rejectReason: prior.reject_reason ?? null });
+      continue;
+    }
+
     const [device, campaign] = await Promise.all([
       db().from('devices').select('*').eq('address', p.device).maybeSingle().then(must),
       num(p.campaignId) > 0 ? db().from('campaigns').select('*').eq('id', num(p.campaignId)).maybeSingle().then(must) : null,
