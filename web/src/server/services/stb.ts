@@ -1,4 +1,5 @@
 import 'server-only';
+import { after } from 'next/server';
 import type { Address, Hex } from 'viem';
 import { z } from 'zod';
 import { chain, isDeviceActiveOnchain, readDeviceOnchain } from '../chain/client';
@@ -11,6 +12,7 @@ import { hourStartSec } from '../scheduler/time';
 import { sha256Hex, storeScreenshot } from '../storage/storage';
 import { verifyPairingSignature } from '../verify/pairing';
 import { evaluatePlayLog, type PlayLogPayload } from '../verify/playLogVerifier';
+import { verifyScreenshotById } from '../vision/verifyScreenshot';
 
 const INT64_MAX = 9_223_372_036_854_775_807n;
 const INT32_MAX = 2_147_483_647;
@@ -360,5 +362,9 @@ export async function uploadScreenshot(req: Request) {
   must(
     await db().from('play_logs').update({ screenshot_url: url }).eq('device_address', f.device).eq('screenshot_hash', f.sha256).is('screenshot_url', null),
   );
+  // Lapis 3: verifikasi vision berjalan setelah response dikirim (tidak menahan STB).
+  if (env().VISION_READY) {
+    after(() => verifyScreenshotById(shot.id).catch((e) => console.error('vision verify gagal:', e instanceof Error ? e.message : e)));
+  }
   return { id: String(shot.id), url, sha256: f.sha256, sizeBytes: buf.length };
 }
