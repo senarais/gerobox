@@ -9,6 +9,7 @@ import { DEMO_MODE, errMsg } from '../lib/chain';
 import { CATEGORY_LABEL, fmtTime, hh, idr, short, toIdr } from '../lib/format';
 import { ActionButton, Async, Badge, Hash, NeedUser, Tx, useAsync, useUser, type User, Steps } from '../ui';
 import { Logo } from '../Logo';
+import { VenueProfileModal, type CatalogDeviceProfile } from '../VenueProfileModal';
 
 interface Campaign {
   id: string;
@@ -144,19 +145,7 @@ function OrderTracker({ orderId, onActive }: { orderId: string; onActive: () => 
 }
 
 // ---------------- /advertiser/new ----------------
-interface CatalogDevice {
-  address: string;
-  name: string;
-  category: string;
-  locationLabel: string;
-  openHour: number;
-  closeHour: number;
-  regularPrice: string;
-  primePrice: string;
-  online: boolean;
-  hdmiConnected: boolean;
-  availableSlotsSummary: { regularAvailable: number; primeAvailable: number };
-}
+type CatalogDevice = CatalogDeviceProfile;
 interface HourSlot { hour: number; isOpen: boolean; tier: 'REGULAR' | 'PRIME'; pricePerPlay: string; availableSlots: number; maxSlots: number }
 interface Media { cid: string; mediaUrl: string; previewUrl: string; mediaHash: Hex; mediaType: 'VIDEO' | 'IMAGE'; sizeBytes: number }
 
@@ -168,6 +157,7 @@ function Wizard() {
   const [step, setStep] = useState(1);
   const [filter, setFilter] = useState({ search: '', category: '', openAt: '', liveOnly: false });
   const [selected, setSelected] = useState<string[]>([]);
+  const [profileDev, setProfileDev] = useState<CatalogDevice | null>(null);
   const [tier, setTier] = useState<'REGULAR' | 'PRIME'>('REGULAR');
   const [range, setRange] = useState<[number, number] | null>(null);
   const [slotsPerHour, setSlotsPerHour] = useState(1);
@@ -214,6 +204,15 @@ function Wizard() {
     if (!m?.isOpen || m.tier !== tier) return;
     if (!range || range[0] !== range[1] || h < range[0]) setRange([h, h]);
     else setRange([range[0], h]);
+  };
+
+  const toggleDevice = (address: string, checked?: boolean) => {
+    setRange(null);
+    setSelected((prev) => {
+      const nextOn = checked ?? !prev.includes(address);
+      if (nextOn) return prev.includes(address) ? prev : [...prev, address];
+      return prev.filter((a) => a !== address);
+    });
   };
 
   const budgetIdr = toIdr(budget);
@@ -267,8 +266,34 @@ function Wizard() {
                 <tbody>{d.devices.filter((x) => !filter.liveOnly || (x.online && x.hdmiConnected)).map((x) => (
                   <tr key={x.address}>
                     <td><input type="checkbox" aria-label={`pilih ${x.name}`} checked={selected.includes(x.address)}
-                      onChange={(e) => { setRange(null); setSelected(e.target.checked ? [...selected, x.address] : selected.filter((a) => a !== x.address)); }} /></td>
-                    <td><b>{x.name}</b><br /><span className="muted">{CATEGORY_LABEL[x.category]} · {x.locationLabel}</span></td>
+                      onChange={(e) => toggleDevice(x.address, e.target.checked)} /></td>
+                    <td>
+                      <div className="venue-cell">
+                        {x.placePhotoUrls[0] ? (
+                          <img className="venue-thumb" src={x.placePhotoUrls[0]} alt={x.name} loading="lazy" />
+                        ) : (
+                          <div className="venue-thumb-empty" aria-hidden="true">TV</div>
+                        )}
+                        <div className="venue-info">
+                          <div className="row">
+                            <b>{x.name}</b>
+                            {x.placeRating !== null && (
+                              <span className="rating-pill">
+                                ★ {x.placeRating.toFixed(1)}
+                                {x.placeUserRatingsTotal !== null ? ` (${x.placeUserRatingsTotal})` : ''}
+                              </span>
+                            )}
+                          </div>
+                          <div className="muted">{CATEGORY_LABEL[x.category]} · {x.formattedAddress || x.locationLabel || '-'}</div>
+                          <div className="row">
+                            <button type="button" className="btn sm white" onClick={() => setProfileDev(x)}>Profil Tempat</button>
+                            {x.googleMapsUri && (
+                              <a className="btn sm white" href={x.googleMapsUri} target="_blank" rel="noreferrer">Google Maps ↗</a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
                     <td><Badge kind={x.online ? 'ok' : 'err'}>{x.online ? 'Online' : 'Offline'}</Badge> <Badge kind={x.hdmiConnected ? 'ok' : 'err'}>{x.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
                     <td className="mono">{hh(x.openHour)} - {hh(x.closeHour % 24)}</td>
                     <td className="mono">Reg {idr(x.regularPrice)} · Prime {idr(x.primePrice)}</td>
@@ -277,6 +302,13 @@ function Wizard() {
               </table></div>
             )}
           </Async>
+
+          <VenueProfileModal
+            device={profileDev}
+            selected={!!profileDev && selected.includes(profileDev.address)}
+            onToggleSelect={(addr) => toggleDevice(addr)}
+            onClose={() => setProfileDev(null)}
+          />
 
           {selected.length > 0 && (
             <div className="card stack">
@@ -439,7 +471,7 @@ interface Stats {
   campaign: Campaign;
   totals: { validPlays: number; rejectedPlays: number; spentIdr: string; remainingBudgetIdr: string };
   hourlyPlays: { hour: number; validPlays: number; rejectedPlays: number }[];
-  byDevice: { deviceAddress: string; venueName: string; locationLabel: string; validPlays: number; rejectedPlays: number; hdmiConnected: boolean; online: boolean; spentIdr: string; lastPlayedAt: number | null }[];
+  byDevice: { deviceAddress: string; venueName: string; locationLabel: string; formattedAddress: string | null; googleMapsUri: string | null; validPlays: number; rejectedPlays: number; hdmiConnected: boolean; online: boolean; spentIdr: string; lastPlayedAt: number | null }[];
   screenshots: { id: string; deviceAddress: string; venueName: string; url: string; sha256: string; nonce: string | null; capturedAt: string }[];
   settlements: { payoutIdOnchain: string; deviceAddress: string; plays: number; amountIdr: string; proofRoot: string; unlockAt: string; disputed: boolean; slashed: boolean; txHash: string }[];
 }
@@ -497,7 +529,16 @@ export function AdvertiserDetail({ id }: { id: string }) {
                 <thead><tr><th>Venue</th><th>Status</th><th>Valid</th><th>Ditolak</th><th>Biaya</th><th>Tayang Terakhir</th></tr></thead>
                 <tbody>{d.byDevice.map((b) => (
                   <tr key={b.deviceAddress}>
-                    <td><b>{b.venueName}</b><br /><span className="muted">{b.locationLabel}</span></td>
+                    <td>
+                      <b>{b.venueName}</b>
+                      <br />
+                      <span className="muted">{b.formattedAddress || b.locationLabel || '-'}</span>
+                      {b.googleMapsUri && (
+                        <>
+                          {' '}· <a href={b.googleMapsUri} target="_blank" rel="noreferrer">Google Maps ↗</a>
+                        </>
+                      )}
+                    </td>
                     <td><Badge kind={b.online ? 'ok' : 'err'}>{b.online ? 'Online' : 'Offline'}</Badge> <Badge kind={b.hdmiConnected ? 'ok' : 'err'}>{b.hdmiConnected ? 'HDMI' : 'HDMI Off'}</Badge></td>
                     <td className="mono">{b.validPlays}</td><td className="mono">{b.rejectedPlays}</td><td className="mono">{idr(b.spentIdr)}</td><td>{fmtTime(b.lastPlayedAt)}</td>
                   </tr>))}</tbody>

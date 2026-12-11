@@ -209,6 +209,8 @@ export async function campaignStats(rawId: string) {
         deviceAddress: d.address,
         venueName: d.name,
         locationLabel: d.location_label,
+        formattedAddress: d.formatted_address ?? null,
+        googleMapsUri: d.google_maps_uri ?? null,
         validPlays: pd.valid,
         rejectedPlays: pd.rejected,
         hdmiConnected: d.last_hdmi_state,

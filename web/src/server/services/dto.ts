@@ -2,6 +2,7 @@ import 'server-only';
 import type { Tables } from '../database.types';
 import { tuning } from '../env';
 import { iso } from '../http';
+import { placePhotoProxyUrl } from './places';
 
 type Device = Tables<'devices'>;
 type Campaign = Tables<'campaigns'>;
@@ -29,6 +30,16 @@ export function publicDevice(d: Device) {
     hdmiConnected: d.last_hdmi_state,
     online: isOnline(d),
     lastHeartbeatAt: iso(d.last_heartbeat_at),
+    googlePlaceId: d.google_place_id ?? null,
+    formattedAddress: d.formatted_address ?? null,
+    lat: d.lat ?? null,
+    lng: d.lng ?? null,
+    googleMapsUri: d.google_maps_uri ?? null,
+    placeRating: d.place_rating !== null && d.place_rating !== undefined ? Number(d.place_rating) : null,
+    placeUserRatingsTotal: d.place_user_ratings_total ?? null,
+    // shortcut: reuses devices.place_photo_names for both manual Supabase venue URLs (https://...) and Google photo resource names; split into a dedicated column if both sources ever need independent sync.
+    placePhotoUrls: (d.place_photo_names ?? []).map((n) => (n.startsWith('https://') ? n : placePhotoProxyUrl(n, 600))),
+    placeOpeningHours: d.place_opening_hours ?? [],
   };
 }
 

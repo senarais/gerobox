@@ -7,6 +7,8 @@ import { ApiError } from '../http';
 export const sha256Hex = (buf: Uint8Array) => `0x${createHash('sha256').update(buf).digest('hex')}` as const;
 
 export const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+export const MAX_VENUE_PHOTO_BYTES = 4 * 1024 * 1024;
+export const MAX_VENUE_PHOTOS = 4;
 
 /** MIME yang diterima + pengecekan magic bytes agar tipe tidak bisa dipalsukan. */
 export const MEDIA_TYPES: Record<string, { kind: 'VIDEO' | 'IMAGE'; ext: string; magic: (b: Buffer) => boolean }> = {
@@ -14,6 +16,11 @@ export const MEDIA_TYPES: Record<string, { kind: 'VIDEO' | 'IMAGE'; ext: string;
   'video/webm': { kind: 'VIDEO', ext: 'webm', magic: (b) => b.readUInt32BE(0) === 0x1a45dfa3 },
   'image/jpeg': { kind: 'IMAGE', ext: 'jpg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
   'image/png': { kind: 'IMAGE', ext: 'png', magic: (b) => b.readUInt32BE(0) === 0x89504e47 },
+};
+
+const VENUE_IMAGE_TYPES: Record<string, { ext: string; magic: (b: Buffer) => boolean }> = {
+  'image/jpeg': MEDIA_TYPES['image/jpeg'],
+  'image/png': MEDIA_TYPES['image/png'],
 };
 
 function storageError(op: string, message: string): never {
@@ -99,4 +106,33 @@ export async function finalizeMediaUpload(wallet: string, path: string, mime: st
   } finally {
     await bucket.remove([path]);
   }
+}
+
+/** Validasi foto tempat usaha (JPG/PNG, maks 4 MB, cek magic bytes). */
+export function inspectVenuePhoto(buf: Buffer, mime: string) {
+  const type = VENUE_IMAGE_TYPES[mime];
+  if (!type) throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Foto tempat harus JPG atau PNG.');
+  if (buf.length === 0 || buf.length > MAX_VENUE_PHOTO_BYTES) {
+    throw new ApiError(413, 'FILE_TOO_LARGE', 'Foto tempat maksimal 4 MB.');
+  }
+  if (buf.length < 12 || !type.magic(buf)) {
+    throw new ApiError(415, 'INVALID_FILE_CONTENT', 'Isi file tidak sesuai tipe gambar.');
+  }
+  return type;
+}
+
+/** Unggah foto tempat usaha ke bucket publik Supabase `media` di bawah `venues/<account>/`. */
+export async function storeVenuePhoto(account: string, buf: Buffer, mime: string) {
+  const type = inspectVenuePhoto(buf, mime);
+  const bucket = env().SUPABASE_MEDIA_BUCKET;
+  const objectPath = `venues/${account}/${sha256Hex(buf).slice(2, 26)}.${type.ext}`;
+  const { error } = await db().storage.from(bucket).upload(objectPath, buf, { contentType: mime, upsert: true });
+  if (error) storageError('upload venue photo', error.message);
+  return { url: db().storage.from(bucket).getPublicUrl(objectPath).data.publicUrl, sizeBytes: buf.length };
+}
+
+/** Pastikan URL foto tempat berasal dari bucket Supabase Storage milik aplikasi ini. */
+export function isOwnVenuePhotoUrl(url: string, supabaseUrl = env().SUPABASE_URL, bucket = env().SUPABASE_MEDIA_BUCKET): boolean {
+  const prefix = `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/public/${bucket}/venues/`;
+  return url.startsWith(prefix) && !url.includes('..') && /^[A-Za-z0-9/._-]+$/.test(url.slice(prefix.length)) && url.length <= 500;
 }

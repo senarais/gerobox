@@ -51,6 +51,9 @@ const schema = z.object({
 
   PINATA_JWT: z.string().optional(),
   PINATA_GATEWAY_URL: z.string().url().default('https://gateway.pinata.cloud'),
+
+  // Google Maps Places API (New), server-only & opsional.
+  GOOGLE_MAPS_API_KEY: z.string().min(10).optional(),
 });
 
 function load() {

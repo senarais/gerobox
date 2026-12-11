@@ -9,7 +9,9 @@ import { env, tuning } from '../env';
 import { ApiError, iso, parse, readJson, zAddress, zHour, zIdr } from '../http';
 import { usedSlotsByHour } from '../scheduler/slots';
 import { availableSummary, hoursView, localDate } from '../scheduler/time';
+import { isOwnVenuePhotoUrl, MAX_VENUE_PHOTOS } from '../storage/storage';
 import { hostDevice, isUnlocked, publicDevice } from './dto';
+import { getPlaceDetails, type PlaceSnapshot, zPlaceId, zSessionToken } from './places';
 
 const zCategory = z.enum(['COFFEESHOP', 'WARKOP', 'BARBERSHOP', 'KLINIK', 'OTHER']);
 const zTimezone = z.string().refine((tz) => {
@@ -23,6 +25,36 @@ const zTimezone = z.string().refine((tz) => {
 const zPrimeHours = z.array(zHour).max(24).transform((a) => [...new Set(a)].sort((x, y) => x - y));
 const zClose = z.coerce.number().int().min(1).max(24);
 const zMaxSlots = z.coerce.number().int().min(1).max(12);
+const zVenuePhotoUrls = z
+  .array(z.string().trim().refine((u) => isOwnVenuePhotoUrl(u), 'URL foto tempat tidak valid'))
+  .max(MAX_VENUE_PHOTOS, `maksimal ${MAX_VENUE_PHOTOS} foto`)
+  .transform((a) => [...new Set(a)]);
+
+const emptyPlaceColumns = (): Partial<Tables<'devices'>> => ({
+  google_place_id: null,
+  formatted_address: null,
+  lat: null,
+  lng: null,
+  google_maps_uri: null,
+  place_rating: null,
+  place_user_ratings_total: null,
+  place_photo_names: [],
+  place_opening_hours: [],
+  place_synced_at: null,
+});
+
+const placeColumns = (p: PlaceSnapshot): Partial<Tables<'devices'>> => ({
+  google_place_id: p.googlePlaceId,
+  formatted_address: p.formattedAddress || null,
+  lat: p.lat,
+  lng: p.lng,
+  google_maps_uri: p.googleMapsUri,
+  place_rating: p.placeRating,
+  place_user_ratings_total: p.placeUserRatingsTotal,
+  place_photo_names: p.placePhotoNames,
+  place_opening_hours: p.placeOpeningHours,
+  place_synced_at: new Date().toISOString(),
+});
 
 /** Validasi profil venue setelah digabung (PRD Backend §3.3 B4). */
 function assertVenueProfile(d: { open_hour: number; close_hour: number; regular_price: bigint; prime_price: bigint; max_slots_per_hour: number }) {
@@ -51,7 +83,7 @@ export async function listDevices(url: URL) {
   if (q.status !== 'ALL') query = query.eq('status', q.status);
   if (q.category) query = query.eq('category', q.category);
   if (q.location) query = query.ilike('location_label', like(q.location));
-  if (q.search) query = query.or(`name.ilike.${like(q.search)},location_label.ilike.${like(q.search)}`);
+  if (q.search) query = query.or(`name.ilike.${like(q.search)},location_label.ilike.${like(q.search)},formatted_address.ilike.${like(q.search)}`);
   if (q.openAt !== undefined) query = query.lte('open_hour', q.openAt).gt('close_hour', q.openAt);
   const devices = must(await query);
 
@@ -102,6 +134,9 @@ export async function pairingInit(req: Request, rawAddress: string) {
       primePrice: zIdr,
       timezone: zTimezone.default('Asia/Jakarta'),
       maxSlotsPerHour: zMaxSlots.default(12),
+      googlePlaceId: zPlaceId.optional(),
+      placeSessionToken: zSessionToken.optional(),
+      venuePhotoUrls: zVenuePhotoUrls.default([]),
     }),
     await readJson(req),
   );
@@ -115,6 +150,10 @@ export async function pairingInit(req: Request, rawAddress: string) {
   const existing = must(await db().from('devices').select('registered_onchain').eq('address', address).maybeSingle());
   if (existing?.registered_onchain) throw new ApiError(409, 'ALREADY_REGISTERED', 'Device sudah terdaftar on-chain.');
 
+  const place = b.googlePlaceId ? await getPlaceDetails(b.googlePlaceId, b.placeSessionToken) : null;
+  const locationLabel = b.locationLabel || place?.locationLabel || '';
+  const photoNames = b.venuePhotoUrls.length > 0 ? b.venuePhotoUrls : (place?.placePhotoNames ?? []);
+
   must(
     await db()
       .from('devices')
@@ -127,7 +166,7 @@ export async function pairingInit(req: Request, rawAddress: string) {
           pairing_initiated_at: new Date().toISOString(),
           name: b.name,
           category: b.category,
-          location_label: b.locationLabel,
+          location_label: locationLabel,
           open_hour: b.openHour,
           close_hour: b.closeHour,
           prime_hours: b.primeHours,
@@ -135,6 +174,8 @@ export async function pairingInit(req: Request, rawAddress: string) {
           prime_price: num(b.primePrice),
           timezone: b.timezone,
           max_slots_per_hour: b.maxSlotsPerHour,
+          ...(place ? placeColumns(place) : emptyPlaceColumns()),
+          place_photo_names: photoNames,
         },
         { onConflict: 'address' },
       ),
@@ -160,6 +201,9 @@ export async function patchDevice(req: Request, rawAddress: string) {
         maxSlotsPerHour: zMaxSlots,
         timezone: zTimezone,
         status: z.enum(['ACTIVE', 'PAUSED']),
+        googlePlaceId: zPlaceId.nullable(),
+        placeSessionToken: zSessionToken,
+        venuePhotoUrls: zVenuePhotoUrls,
       })
       .partial()
       .strict(),
@@ -170,10 +214,26 @@ export async function patchDevice(req: Request, rawAddress: string) {
   if (!caller.isAdmin && d.host_address !== caller.account) throw new ApiError(403, 'NOT_DEVICE_HOST', 'Hanya host pemilik device atau admin.');
   if (b.status === 'ACTIVE' && !d.registered_onchain) throw new ApiError(409, 'NOT_REGISTERED', 'Device belum terdaftar on-chain.');
 
+  const existingManualPhotos = (d.place_photo_names ?? []).filter((n) => n.startsWith('https://'));
+  let placePatch: Partial<Tables<'devices'>> = {};
+  let autoLocation: string | undefined;
+  if (b.googlePlaceId === null) {
+    placePatch = { ...emptyPlaceColumns(), place_photo_names: existingManualPhotos };
+  } else if (b.googlePlaceId !== undefined && b.googlePlaceId !== d.google_place_id) {
+    const place = await getPlaceDetails(b.googlePlaceId, b.placeSessionToken);
+    placePatch = {
+      ...placeColumns(place),
+      place_photo_names: existingManualPhotos.length > 0 ? existingManualPhotos : place.placePhotoNames,
+    };
+    if (b.locationLabel === undefined && !d.location_label && place.locationLabel) {
+      autoLocation = place.locationLabel;
+    }
+  }
+
   const patch: Partial<Tables<'devices'>> = {
     ...(b.name !== undefined && { name: b.name }),
     ...(b.category !== undefined && { category: b.category }),
-    ...(b.locationLabel !== undefined && { location_label: b.locationLabel }),
+    ...(b.locationLabel !== undefined ? { location_label: b.locationLabel } : autoLocation ? { location_label: autoLocation } : {}),
     ...(b.openHour !== undefined && { open_hour: b.openHour }),
     ...(b.closeHour !== undefined && { close_hour: b.closeHour }),
     ...(b.primeHours !== undefined && { prime_hours: b.primeHours }),
@@ -182,6 +242,8 @@ export async function patchDevice(req: Request, rawAddress: string) {
     ...(b.maxSlotsPerHour !== undefined && { max_slots_per_hour: b.maxSlotsPerHour }),
     ...(b.timezone !== undefined && { timezone: b.timezone }),
     ...(b.status !== undefined && { status: b.status }),
+    ...placePatch,
+    ...(b.venuePhotoUrls !== undefined && { place_photo_names: b.venuePhotoUrls }),
   };
   const merged = { ...d, ...patch };
   assertVenueProfile({ ...merged, regular_price: big(merged.regular_price), prime_price: big(merged.prime_price) });

@@ -32,6 +32,9 @@ type DevicesRow = {
   created_at: string;
   edid_hash: string | null;
   edid_label: string | null;
+  formatted_address: string | null;
+  google_maps_uri: string | null;
+  google_place_id: string | null;
   host_address: string | null;
   last_challenge_at: string | null;
   last_hdmi_state: boolean;
@@ -39,6 +42,8 @@ type DevicesRow = {
   last_hpd_raw: string | null;
   last_played_at: number;
   last_seq: number;
+  lat: number | null;
+  lng: number | null;
   location_label: string;
   max_slots_per_hour: number;
   name: string;
@@ -47,6 +52,11 @@ type DevicesRow = {
   pairing_initiated_at: string | null;
   pairing_signature: string | null;
   pending_host_address: string | null;
+  place_opening_hours: string[];
+  place_photo_names: string[];
+  place_rating: number | null;
+  place_synced_at: string | null;
+  place_user_ratings_total: number | null;
   prime_hours: number[] | null;
   prime_price: number;
   registered_at: string | null;

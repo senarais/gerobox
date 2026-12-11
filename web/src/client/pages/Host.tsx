@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { isAddress } from 'viem';
 import { StbPairingScene } from '../Illustrations';
+import { PlacePicker, type SelectedPlace } from '../PlacePicker';
+import { VenuePhotoUploader } from '../VenuePhotoUploader';
 import { api } from '../lib/api';
 import { errMsg } from '../lib/chain';
 import { CATEGORY_LABEL, countdown, fmtTime, hh, idr, toIdr } from '../lib/format';
@@ -32,6 +34,13 @@ interface HostDevice {
   registeredOnchain: boolean;
   lastSeq: string;
   pendingHostAddress: string | null;
+  googlePlaceId: string | null;
+  formattedAddress: string | null;
+  googleMapsUri: string | null;
+  placeRating: number | null;
+  placeUserRatingsTotal: number | null;
+  placePhotoUrls: string[];
+  placeOpeningHours: string[];
 }
 interface Payout {
   id: string;
@@ -111,7 +120,26 @@ function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
         <h3>{d.name}</h3>
         <Badge kind={d.status === 'ACTIVE' ? 'ok' : 'warn'}>{d.status}</Badge>
       </div>
-      <div className="muted">{CATEGORY_LABEL[d.category]} · {d.locationLabel || '-'}</div>
+      <div className="muted">
+        {CATEGORY_LABEL[d.category]} · {d.formattedAddress || d.locationLabel || '-'}
+        {d.placeRating !== null && (
+          <>
+            {' '}· <span className="rating-pill">★ {d.placeRating.toFixed(1)}{d.placeUserRatingsTotal !== null ? ` (${d.placeUserRatingsTotal})` : ''}</span>
+          </>
+        )}
+        {d.googleMapsUri && (
+          <>
+            {' '}· <a href={d.googleMapsUri} target="_blank" rel="noreferrer">Google Maps ↗</a>
+          </>
+        )}
+      </div>
+      {d.placePhotoUrls.length > 0 && (
+        <div className="host-photos">
+          {d.placePhotoUrls.map((url, idx) => (
+            <img key={url} src={url} alt={`${d.name} ${idx + 1}`} loading="lazy" />
+          ))}
+        </div>
+      )}
       <div className="row">
         <Badge kind={d.online ? 'ok' : 'err'}>{d.online ? 'Online' : 'Offline'}</Badge>
         <Badge kind={d.hdmiConnected ? 'ok' : 'err'}>{d.hdmiConnected ? 'HDMI Aktif' : 'HDMI Putus'}</Badge>
@@ -135,7 +163,7 @@ function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
             onDone={reload}
           />
         )}
-        <button type="button" className="btn sm white" onClick={() => setEdit(!edit)}>Edit Jadwal & Tarif</button>
+        <button type="button" className="btn sm white" onClick={() => setEdit(!edit)}>Edit Profil & Tarif</button>
       </div>
       {edit && <EditDevice d={d} onDone={() => { setEdit(false); reload(); }} />}
     </div>
@@ -144,6 +172,8 @@ function DeviceCard({ d, reload }: { d: HostDevice; reload: () => void }) {
 
 function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
   const [f, setF] = useState({
+    name: d.name,
+    locationLabel: d.locationLabel,
     openHour: d.openHour,
     closeHour: d.closeHour,
     primeHours: d.primeHours.join(','),
@@ -151,8 +181,53 @@ function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
     prime: d.primePrice,
     maxSlotsPerHour: d.maxSlotsPerHour,
   });
+  const [place, setPlace] = useState<SelectedPlace | null>(() =>
+    d.googlePlaceId
+      ? {
+          googlePlaceId: d.googlePlaceId,
+          displayName: d.name,
+          formattedAddress: d.formattedAddress ?? '',
+          locationLabel: d.locationLabel,
+          googleMapsUri: d.googleMapsUri,
+          placeRating: d.placeRating,
+          placeUserRatingsTotal: d.placeUserRatingsTotal,
+          previewPhotoUrl: d.placePhotoUrls[0] ?? null,
+        }
+      : null,
+  );
+  const [photos, setPhotos] = useState<string[]>(() => d.placePhotoUrls.filter((u) => u.startsWith('https://')));
+  const [photosDirty, setPhotosDirty] = useState(false);
+  const nextPlaceId = place?.googlePlaceId ?? null;
+  const placeChanged = nextPlaceId !== (d.googlePlaceId ?? null);
+
   return (
     <div className="card b stack">
+      <PlacePicker
+        id={`ep-gmaps-${d.address}`}
+        value={place}
+        onChange={(p) => {
+          setPlace(p);
+          if (p) {
+            setF((prev) => ({
+              ...prev,
+              name: prev.name.trim() ? prev.name : p.displayName,
+              locationLabel: p.locationLabel || prev.locationLabel,
+            }));
+          }
+        }}
+      />
+      <VenuePhotoUploader
+        id={`ep-photos-${d.address}`}
+        photos={photos}
+        onChange={(next) => {
+          setPhotos(next);
+          setPhotosDirty(true);
+        }}
+      />
+      <div className="form-row">
+        <div className="field"><label htmlFor={`en-${d.address}`}>Nama Tempat</label><input id={`en-${d.address}`} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+        <div className="field"><label htmlFor={`el-${d.address}`}>Kecamatan & Kota</label><input id={`el-${d.address}`} value={f.locationLabel} onChange={(e) => setF({ ...f, locationLabel: e.target.value })} /></div>
+      </div>
       <div className="form-row">
         <div className="field"><label htmlFor="eo">Buka</label><input id="eo" type="number" min={0} max={23} value={f.openHour} onChange={(e) => setF({ ...f, openHour: +e.target.value })} /></div>
         <div className="field"><label htmlFor="ec">Tutup</label><input id="ec" type="number" min={1} max={24} value={f.closeHour} onChange={(e) => setF({ ...f, closeHour: +e.target.value })} /></div>
@@ -165,16 +240,21 @@ function EditDevice({ d, onDone }: { d: HostDevice; onDone: () => void }) {
       </div>
       <ActionButton
         label="Simpan"
+        disabled={f.name.trim().length < 1 || f.closeHour <= f.openHour}
         run={() =>
           api(`/devices/${d.address}`, {
             method: 'PATCH',
             body: {
+              name: f.name.trim(),
+              locationLabel: f.locationLabel.trim(),
               openHour: f.openHour,
               closeHour: f.closeHour,
               maxSlotsPerHour: f.maxSlotsPerHour,
               primeHours: f.primeHours.split(',').map((x) => x.trim()).filter(Boolean).map(Number),
               regularPrice: toIdr(f.regular).toString(),
               primePrice: toIdr(f.prime).toString(),
+              ...(placeChanged ? { googlePlaceId: nextPlaceId, ...(place?.sessionToken ? { placeSessionToken: place.sessionToken } : {}) } : {}),
+              ...(photosDirty ? { venuePhotoUrls: photos } : {}),
             },
           })
         }
@@ -230,6 +310,8 @@ function PairWizard() {
     prime: '1000',
     maxSlotsPerHour: 12,
   });
+  const [place, setPlace] = useState<SelectedPlace | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]);
   const [err, setErr] = useState('');
   const [status, setStatus] = useState<PairStatus | null>(null);
   const [pollStart, setPollStart] = useState(0);
@@ -274,7 +356,21 @@ function PairWizard() {
 
       {step === 2 && (
         <div className="card">
+          <PlacePicker
+            value={place}
+            onChange={(p) => {
+              setPlace(p);
+              if (p) {
+                setF((prev) => ({
+                  ...prev,
+                  name: prev.name.trim() ? prev.name : p.displayName,
+                  locationLabel: p.locationLabel || prev.locationLabel,
+                }));
+              }
+            }}
+          />
           <div className="field"><label htmlFor="n">Nama Tempat Usaha</label><input id="n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+          <VenuePhotoUploader id="pair-photos" photos={photos} onChange={setPhotos} />
           <div className="form-row field">
             <div className="field"><label htmlFor="cat">Kategori</label>
               <select id="cat" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
@@ -338,6 +434,8 @@ function PairWizard() {
                       primePrice: toIdr(f.prime).toString(),
                       timezone: f.timezone,
                       maxSlotsPerHour: f.maxSlotsPerHour,
+                      ...(place ? { googlePlaceId: place.googlePlaceId, ...(place.sessionToken ? { placeSessionToken: place.sessionToken } : {}) } : {}),
+                      venuePhotoUrls: photos,
                     },
                   });
                   setDevice(device.toLowerCase());
