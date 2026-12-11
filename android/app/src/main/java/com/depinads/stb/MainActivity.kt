@@ -442,6 +442,9 @@ class MainActivity : AppCompatActivity() {
             onPairingReset = {
                 heartbeatManager.stop()
                 logQueue.stop()
+                AdOverlayService.hideAdOverlay(this)
+                AdOverlayService.stopService(this)
+                keyManager.resetKey()
                 activityScope.launch {
                     val hw = hardwareMonitor.readNow()
                     if (hw.isOnline) showPairingScreen() else showNetworkScreen()

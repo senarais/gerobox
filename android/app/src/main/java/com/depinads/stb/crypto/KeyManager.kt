@@ -28,15 +28,38 @@ class KeyManager(context: Context) {
     private val appContext = context.applicationContext
     private val keyFile = File(appContext.filesDir, KEY_FILE_NAME)
 
-    private val privateKeyBytes: ByteArray by lazy { loadOrCreatePrivateKey() }
-    private val privateKeyInt: BigInteger by lazy { BigInteger(1, privateKeyBytes) }
+    private var cachedPrivateKeyInt: BigInteger? = null
+    private var cachedDeviceAddress: String? = null
 
-    val deviceAddress: String by lazy { deriveAddress(privateKeyInt) }
+    val deviceAddress: String
+        @Synchronized get() {
+            cachedDeviceAddress?.let { return it }
+            val addr = deriveAddress(getOrLoadPrivateKeyInt())
+            cachedDeviceAddress = addr
+            return addr
+        }
 
     @Synchronized
     fun signHash(hash32: ByteArray): ByteArray {
         require(hash32.size == 32) { "hash32 must be 32 bytes, got ${hash32.size}" }
-        return signHashWithPrivateKey(privateKeyInt, hash32)
+        return signHashWithPrivateKey(getOrLoadPrivateKeyInt(), hash32)
+    }
+
+    @Synchronized
+    fun resetKey(): String {
+        keyFile.delete()
+        File(appContext.filesDir, "$KEY_FILE_NAME.tmp").delete()
+        cachedPrivateKeyInt = null
+        cachedDeviceAddress = null
+        return deviceAddress
+    }
+
+    @Synchronized
+    private fun getOrLoadPrivateKeyInt(): BigInteger {
+        cachedPrivateKeyInt?.let { return it }
+        val keyInt = BigInteger(1, loadOrCreatePrivateKey())
+        cachedPrivateKeyInt = keyInt
+        return keyInt
     }
 
     @Synchronized

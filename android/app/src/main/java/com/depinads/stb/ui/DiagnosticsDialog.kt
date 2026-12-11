@@ -661,7 +661,7 @@ class DiagnosticsDialog(
     private fun showResetPairingStep2() {
         AlertDialog.Builder(context)
             .setTitle("Konfirmasi Akhir (Langkah 2/2)")
-            .setMessage("Antrean log lokal juga akan dibersihkan. Yakin reset pairing?")
+            .setMessage("Identitas box baru (QR baru) akan dibuat dan antrean log lokal dibersihkan. Yakin reset pairing?")
             .setPositiveButton("YA, RESET") { _, _ ->
                 prefs.resetPairing()
                 logQueue.clear()
