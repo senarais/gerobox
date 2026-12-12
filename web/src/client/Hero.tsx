@@ -164,7 +164,7 @@ export function Hero() {
     <section className="hero" ref={ref}>
       <div className="hero-pin">
         <div className="hero-copy">
-          <h1>Ubah STB Bekas Jadi Penghasilan Dari TV Usaha Anda.</h1>
+          <h1>Ubah STB Nganggur Jadi Penghasilan Dari TV Usaha Anda.</h1>
           <div className="row">
             <a className="btn black" href="/advertiser/new">Pasang Iklan Sekarang</a>
             <a className="btn white" href="/host/pair">Daftarkan TV Saya</a>
